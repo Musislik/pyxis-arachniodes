@@ -1,4 +1,4 @@
-# Identification of Hermann's Tortoise Individuals from Video Footage Based on Carapace Texture
+# Individual re-identification of Hermann's tortoises based on carapace pattern
 
 The purpose of the project is to evaluate the feasibility of using the unique texture of the tortoise carapace to recognize specific individuals of Hermann's tortoise (*Testudo hermanni*).
 

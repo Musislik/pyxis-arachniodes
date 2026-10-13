@@ -1,0 +1,3 @@
+# Individual re-identification of Hermann's tortoises based on carapace pattern
+
+Create a system to test whether individual re-identification of Hermann's tortoises (Testudo hermanni) in enclosure video recordings is possible based on carapace patterns. The primary focus should be on verifying whether unique visual patterns of the carapace provide sufficiently discriminative features to reliably distinguish specific individuals.
