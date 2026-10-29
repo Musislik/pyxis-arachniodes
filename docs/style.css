@@ -1,0 +1,63 @@
+@page {
+    size: A4;
+    margin: 10mm 14mm 10mm 14mm;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 9pt;
+    line-height: 1.25;
+    color: #111;
+    margin: 0;
+    padding: 0;
+}
+
+h1 {
+    font-size: 13pt;
+    margin: 0 0 4px 0;
+    font-weight: 700;
+    color: #0b2545;
+    text-align: center;
+}
+
+.header-meta {
+    text-align: center;
+    font-size: 8.5pt;
+    color: #444;
+    margin-bottom: 6px;
+    border-bottom: 1px solid #ccc;
+    padding-bottom: 4px;
+}
+
+h2, h3 {
+    font-size: 10pt;
+    margin: 6px 0 2px 0;
+    color: #134074;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    border-bottom: 0.5px solid #ddd;
+    padding-bottom: 1px;
+}
+
+p {
+    margin: 2px 0 4px 0;
+    text-align: justify;
+}
+
+ul {
+    margin: 2px 0 4px 0;
+    padding-left: 16px;
+}
+
+li {
+    margin-bottom: 1.5px;
+}
+
+strong {
+    color: #0b2545;
+}
+
+hr {
+    display: none;
+}
