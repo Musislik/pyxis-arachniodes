@@ -1,0 +1,27 @@
+# Stage-1 Tortoise Detector training configuration (YOLOv8n)
+# See docs/detector-selection.md for architecture and deployment rationale.
+
+model: yolov8n.pt
+dataset_dir: photo/enclosure
+class_names:
+  0: tortoise
+
+train:
+  epochs: 100
+  patience: 20
+  imgsz: 640
+  rect: false      # Mixed aspect ratios in Roboflow dataset; use rect=true for pure 16:9 enclosure fine-tuning
+  batch: 16        # Safe for GTX 1060 6GB (~5.1 GB free VRAM); lower to 8 if OOM
+  amp: false       # FP32 required for numerical stability on Pascal (GTX 1060 sm_61)
+  workers: 4
+  device: 0
+  seed: 42
+  save_period: 10
+  project: artifacts/runs
+  name: yolov8n_tortoise
+
+export:
+  format: onnx
+  imgsz: [384, 640]  # [height, width] for 16:9 enclosure feeds on Verdin NPU / C++ ONNX Runtime
+  opset: 12
+  simplify: true
