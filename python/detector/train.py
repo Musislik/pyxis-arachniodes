@@ -5,8 +5,12 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import cv2
 import yaml
 from ultralytics import YOLO
+
+# Prevent OpenCV thread pool deadlocks when PyTorch DataLoader forks worker processes.
+cv2.setNumThreads(0)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -36,10 +40,25 @@ def main() -> None:
         default=REPO_ROOT / "configs" / "detector.yaml",
         help="Path to detector YAML config.",
     )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume interrupted training from artifacts/runs/<name>/weights/last.pt.",
+    )
     args = parser.parse_args()
 
     cfg = yaml.safe_load(args.config.read_text(encoding="utf-8"))
     train_cfg = dict(cfg["train"])
+
+    project_dir = REPO_ROOT / train_cfg.pop("project", "artifacts/runs")
+    run_name = train_cfg.pop("name", "yolov8n_tortoise")
+
+    if args.resume:
+        last_ckpt = project_dir / run_name / "weights" / "last.pt"
+        if not last_ckpt.is_file():
+            raise FileNotFoundError(f"Cannot resume: checkpoint not found at {last_ckpt}")
+        YOLO(str(last_ckpt)).train(resume=True)
+        return
 
     dataset_dir = REPO_ROOT / cfg["dataset_dir"]
     resolved_data_yaml = build_resolved_dataset_yaml(
@@ -53,9 +72,6 @@ def main() -> None:
     model_ref = cfg["model"]
     local_weights = weights_dir / Path(model_ref).name
     model_path = local_weights if local_weights.is_file() else model_ref
-
-    project_dir = REPO_ROOT / train_cfg.pop("project", "artifacts/runs")
-    run_name = train_cfg.pop("name", "yolov8n_tortoise")
 
     model = YOLO(str(model_path))
     model.train(
