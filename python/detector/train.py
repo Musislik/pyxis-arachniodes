@@ -64,14 +64,20 @@ def main() -> None:
     resolved_data_yaml = build_resolved_dataset_yaml(
         dataset_dir=dataset_dir,
         class_names=cfg["class_names"],
-        out_path=REPO_ROOT / "artifacts" / "runs" / "resolved_dataset.yaml",
+        out_path=project_dir / f"{run_name}_dataset.yaml",
     )
 
     weights_dir = REPO_ROOT / "artifacts" / "models"
     weights_dir.mkdir(parents=True, exist_ok=True)
     model_ref = cfg["model"]
+    repo_weights = REPO_ROOT / model_ref
     local_weights = weights_dir / Path(model_ref).name
-    model_path = local_weights if local_weights.is_file() else model_ref
+    if repo_weights.is_file():
+        model_path = repo_weights
+    elif local_weights.is_file():
+        model_path = local_weights
+    else:
+        model_path = model_ref
 
     model = YOLO(str(model_path))
     model.train(
