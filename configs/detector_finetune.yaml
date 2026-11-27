@@ -1,0 +1,32 @@
+# Fine-tuning configuration for Stage-1 Tortoise Detector (YOLOv8n)
+# ROI crop (960x540 @ x=270, y=320) trained at native 960x544 (rect=true) to preserve tiny static tortoise resolution.
+
+model: artifacts/runs/yolov8n_tortoise/weights/best.pt
+dataset_dir: photo/enclosure/finetune_roi960
+class_names:
+  0: tortoise
+
+train:
+  epochs: 60
+  patience: 20
+  imgsz: 960
+  rect: true       # Native 16:9 960x544 (~1:1 pixel scale on 960x540 ROI crop)
+  batch: 8         # Safe for GTX 1060 6GB at 960x544 FP32
+  amp: false       # FP32 required on Pascal (GTX 1060 sm_61)
+  lr0: 0.0005      # Gentle fine-tuning rate from baseline best.pt
+  lrf: 0.05
+  warmup_epochs: 3.0
+  scale: 0.25      # Mild scale jitter so tiny static tortoise stays above P3 stride floor
+  fliplr: 0.5
+  workers: 4
+  device: 0
+  seed: 42
+  save_period: 10
+  project: artifacts/runs
+  name: yolov8n_tortoise_roi960
+
+export:
+  format: onnx
+  imgsz: [544, 960]
+  opset: 12
+  simplify: true
