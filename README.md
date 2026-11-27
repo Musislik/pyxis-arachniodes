@@ -6,6 +6,7 @@ Podklady a rozhodnutí projektu:
 * Zadání: [`docs/sem-zadani.md`](docs/sem-zadani.md) / [`docs/assignment.md`](docs/assignment.md)
 * Návrh řešení a evaluační plán: [`docs/proposal.md`](docs/proposal.md)
 * Výběr Stage-1 detektoru (`YOLOv8n` při `640×384`): [`docs/detector-selection.md`](docs/detector-selection.md)
+* Baseline trénink, validace na videu a ROI fine-tuning (`960×544`): [`docs/detector-baseline-eval.md`](docs/detector-baseline-eval.md)
 
 ---
 
@@ -13,59 +14,47 @@ Podklady a rozhodnutí projektu:
 
 ```text
 pyxis-arachniodes/
-├── .gitignore                   # Ignoruje datasety, .venv, váhy, ONNX/TFLite, C++ build
+├── .gitignore                   # Ignoruje datasety, .venv*, váhy, ONNX/TFLite, C++ build
 ├── .python-version              # Pin na Python 3.12 pro uv
 ├── pyproject.toml               # Python závislosti (PyTorch cu124 pro GTX 1060 sm_61)
+├── uv.lock
 ├── README.md
-├── docs/                        # Zadání, proposal, výběr detektoru, glosář
+├── docs/                        # Zadání, proposal, výběr a evaluace detektoru, glosář
 │
 ├── configs/                     # Verzované YAML/JSON konfigurace
-│   ├── detector.yaml            # Dataset cesty, 640×384 (rect), amp=False, NMS IoU
-│   ├── reid.yaml                # MobileNetV2/ResNet18, 128-D, Triplet Loss, margin
-│   └── pipeline.yaml            # Statický ROI ořez výběhu, keyframe Hz, prahy trackeru
+│   ├── detector.yaml            # Baseline YOLOv8n (640, rect=False, amp=False)
+│   ├── detector_finetune.yaml   # Fine-tuning na ROI 960×540 (imgsz=960, rect=True)
+│   ├── reid.yaml                # (plán) MobileNetV2/ResNet18, 128-D, Triplet Loss
+│   └── pipeline.yaml            # (plán) Statický ROI ořez výběhu, keyframe Hz, tracker
 │
 ├── photo/                       # Vstupní datasety a videa (ignorováno v Gitu)
 │   ├── re-id/                   # SOPTOM dataset (24 jedinců)
-│   ├── enclosure/               # Fotky z výběhu (se želvami i negativní pozadí)
+│   ├── enclosure/               # Roboflow dataset, extrahované snímky a finetune_roi960/
 │   ├── gallery/                 # Referenční snímky krunýřů 2 cílových želv
 │   ├── calibration/             # 100–300 snímků pro INT8 kalibraci
 │   └── videos/                  # Testovací videozáznamy z výběhu
 │
 ├── python/                      # Příprava dat, trénink a offline evaluace
 │   ├── data/
-│   │   ├── dedup_bursts.py      # Redukce burst sekvencí v SOPTOM datasetu
-│   │   ├── mask_tags.py         # Začernění umělých značek / poranění krunýře
-│   │   └── prepare_yolo.py      # Split train/val, prázdné snímky, statický ROI crop
+│   │   ├── extract_frames.py    # Adaptivní export snímků z videa (pohyb vs. statika)
+│   │   ├── export_label_studio.py # Export anotací z Label Studio SQLite do YOLO .txt
+│   │   ├── prepare_yolo.py      # Statický ROI ořez a stratifikovaný split train/valid
+│   │   ├── dedup_bursts.py      # (plán) Redukce burst sekvencí v SOPTOM datasetu
+│   │   └── mask_tags.py         # (plán) Začernění umělých značek / poranění krunýře
 │   ├── detector/
-│   │   ├── train.py             # YOLOv8n (imgsz=640, rect=True, amp=False)
-│   │   └── export.py            # Export ONNX [384, 640] bez NMS (+ TFLite/NXP)
-│   ├── reid/
-│   │   ├── dataset.py           # Loader oříznutých krunýřů + augmentace
-│   │   ├── model.py             # MobileNetV2 / ResNet18 -> L2-norm 128-D embedding
-│   │   ├── train.py             # Triplet Margin Loss + online semi-hard mining
-│   │   ├── build_gallery.py     # Výpočet referenčních prototypů (2 cíle + 24 distraktorů)
-│   │   └── export.py            # Export Re-ID enkodéru do ONNX
-│   └── eval/
-│       ├── eval_detector.py     # mAP@0.5, IoU, analýza překryvů
-│       ├── eval_reid.py         # Rank-1 (CMC), mAP, intra/inter-class cosine distance
-│       └── eval_video.py        # Frame-level a track-level přesnost na videu
+│   │   ├── train.py             # YOLOv8n trénink & --resume podle YAML konfigurace
+│   │   └── export.py            # (plán) Export ONNX bez NMS (+ TFLite/NXP)
+│   ├── reid/                    # (plán) Dataset, model, Triplet Loss trénink, galerie, export
+│   └── eval/                    # (plán) Evaluace detektoru, Re-ID a celého videa
 │
-├── cpp/                         # C++ runtime inference (OpenCV + ONNX Runtime)
-│   ├── CMakeLists.txt
+├── cpp/                         # (plán) C++ runtime inference (OpenCV + ONNX Runtime)
 │   ├── include/
-│   │   ├── detector.hpp         # Pre-crop, letterbox 640×384, YOLOv8n decode + NMS (0.60–0.65)
-│   │   ├── reid_encoder.hpp     # Full-res ROI crop -> 128-D L2 embedding + cosine match
-│   │   └── tracker.hpp          # Keyframe cadence (3–5 Hz) + Kalman/IoU + Re-ID asociace + EMA
 │   └── src/
-│       ├── main.cpp             # Zpracování videa / benchmark výstupu
-│       ├── detector.cpp
-│       ├── reid_encoder.cpp
-│       └── tracker.cpp
 │
 └── artifacts/                   # Natrénované váhy, exporty a galerie (ignorováno v Gitu)
-    ├── models/                  # yolov8n_tortoise.onnx, reid_mobilenetv2.onnx, *.pt
+    ├── models/                  # Základní a exportované modely (např. yolov8n.pt, *.onnx)
     ├── gallery/                 # gallery_embeddings.json / .npz
-    └── runs/                    # Tréninkové logy a metriky
+    └── runs/                    # Tréninkové běhy, váhy (best.pt/last.pt) a eval videa
 ```
 
 ---
