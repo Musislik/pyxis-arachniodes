@@ -4,6 +4,7 @@ Projekt pro lokalizaci želv zelenavých ve videozáznamu a individuální re-id
 
 Podklady a rozhodnutí projektu:
 * Zadání: [`docs/sem-zadani.md`](docs/sem-zadani.md) / [`docs/assignment.md`](docs/assignment.md)
+* Zadání 2. domácího úkolu (POV): [`docs/assignment2.md`](docs/assignment2.md)
 * Návrh řešení a evaluační plán: [`docs/proposal.md`](docs/proposal.md)
 * Výběr Stage-1 detektoru (`YOLOv8n` při `640×384`): [`docs/detector-selection.md`](docs/detector-selection.md)
 * Baseline trénink, validace na videu a ROI fine-tuning (`960×544`): [`docs/detector-baseline-eval.md`](docs/detector-baseline-eval.md)
@@ -45,7 +46,8 @@ pyxis-arachniodes/
 │   │   ├── train.py             # YOLOv8n trénink & --resume podle YAML konfigurace
 │   │   └── export.py            # (plán) Export ONNX bez NMS (+ TFLite/NXP)
 │   ├── reid/                    # (plán) Dataset, model, Triplet Loss trénink, galerie, export
-│   └── eval/                    # (plán) Evaluace detektoru, Re-ID a celého videa
+│   └── eval/
+│       └── render.py            # Šablona pro vykreslení YOLO detekcí do videa (assignment2)
 │
 ├── cpp/                         # (plán) C++ runtime inference (OpenCV + ONNX Runtime)
 │   ├── include/
