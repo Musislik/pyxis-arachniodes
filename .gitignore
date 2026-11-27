@@ -8,6 +8,7 @@ docs/source/
 docs/proposal.pdf
 
 .venv/
+.venv-label-studio/
 __pycache__/
 *.py[cod]
 
