@@ -352,6 +352,11 @@ def rasterize_ultralytics_result_mask(result: object, height: int, width: int) -
     combined = np.zeros((height, width), dtype=np.uint8)
     masks = getattr(result, "masks", None)
     if masks is not None:
+        data = getattr(masks, "data", None)
+        if data is not None and len(data) > 0 and tuple(data.shape[-2:]) == (height, width):
+            merged = (data.detach().cpu().numpy() > 0.5).any(axis=0).astype(np.uint8) * 255
+            return merged
+
         polys = getattr(masks, "xy", None)
         if polys:
             for poly in polys:
@@ -361,7 +366,6 @@ def rasterize_ultralytics_result_mask(result: object, height: int, width: int) -
             if np.any(combined):
                 return combined
 
-        data = getattr(masks, "data", None)
         if data is not None and len(data) > 0:
             merged = (data.detach().cpu().numpy() > 0.5).any(axis=0).astype(np.uint8) * 255
             if merged.shape[:2] != (height, width):

@@ -54,6 +54,105 @@ def _filter_components_by_area(mask: np.ndarray, min_area: float, max_area: floa
     return out
 
 
+def _detect_color_marks(
+    inside_body: np.ndarray,
+    body_mask: np.ndarray,
+    h_ch: np.ndarray,
+    s_ch: np.ndarray,
+    v_ch: np.ndarray,
+    a_ch: np.ndarray,
+    med_a: float,
+    sat_min: int,
+    val_min: int,
+    natural_h_min: int,
+    natural_h_max: int,
+    green_sat_min: int,
+    green_delta_a: float,
+    min_area: float,
+    max_area: float,
+) -> np.ndarray:
+    """Detect vivid unnatural paint hues and faded green paint relative to body LAB-a."""
+    unnatural_hue = (h_ch < natural_h_min) | (h_ch > natural_h_max)
+    vivid = inside_body & (s_ch >= sat_min) & (v_ch >= val_min) & unnatural_hue
+
+    # Suppress cool/cyan-lit dark scute false positives unless saturation is very high.
+    cool_cast = (h_ch >= natural_h_max) & (h_ch <= 105) & (s_ch < 160) & (a_ch > med_a - green_delta_a)
+    vivid = vivid & (~cool_cast)
+
+    green = (
+        inside_body
+        & (h_ch >= natural_h_max)
+        & (h_ch <= 92)
+        & (s_ch >= green_sat_min)
+        & (v_ch >= max(val_min, 60))
+        & (a_ch <= min(122.0, med_a - green_delta_a))
+    )
+
+    mask = (vivid | green).astype(np.uint8) * 255
+    if not np.any(mask):
+        return mask
+
+    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k_open)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k_close)
+    mask = cv2.bitwise_and(mask, body_mask)
+    return _filter_components_by_area(mask, min_area=min_area, max_area=max_area)
+
+
+def _detect_white_marks(
+    inside_body: np.ndarray,
+    body_mask: np.ndarray,
+    s_ch: np.ndarray,
+    v_ch: np.ndarray,
+    l_ch: np.ndarray,
+    med_l: float,
+    white_sat_max: int,
+    white_val_min: int,
+    white_delta_l: float,
+    white_local_bg_diff: float,
+    min_area: float,
+    max_area: float,
+) -> np.ndarray:
+    """Detect smooth, opaque white paint/glue/tags that stand out from local shell lightness."""
+    l_blur = cv2.GaussianBlur(l_ch, (11, 11), 0)
+    l2_blur = cv2.GaussianBlur(l_ch * l_ch, (11, 11), 0)
+    local_std = np.sqrt(np.maximum(0.0, l2_blur - l_blur * l_blur))
+
+    raw = (
+        inside_body
+        & (s_ch <= white_sat_max)
+        & (v_ch >= white_val_min)
+        & (l_ch >= max(float(white_val_min - 3), med_l + white_delta_l))
+        & (local_std <= 12.0)
+    )
+    mask = raw.astype(np.uint8) * 255
+    if not np.any(mask):
+        return mask
+
+    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k_open)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k_close)
+    mask = cv2.bitwise_and(mask, body_mask)
+
+    bg_ksize = max(51, (min(l_ch.shape[:2]) // 8) | 1)
+    local_bg_l = cv2.GaussianBlur(l_ch, (bg_ksize, bg_ksize), 0)
+    bg_diff = l_ch - local_bg_l
+
+    binary = (mask > 0).astype(np.uint8)
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    out = np.zeros_like(mask, dtype=np.uint8)
+    for label_idx in range(1, num_labels):
+        area = float(stats[label_idx, cv2.CC_STAT_AREA])
+        if not (min_area <= area <= max_area):
+            continue
+        comp = labels == label_idx
+        if float(np.mean(bg_diff[comp])) >= white_local_bg_diff:
+            out[comp] = 255
+    return out
+
+
 def detect_hsv_marks(
     img_bgr: np.ndarray,
     body_mask: np.ndarray,
@@ -63,25 +162,63 @@ def detect_hsv_marks(
     natural_h_max: int,
     min_area: float,
     max_area: float,
+    green_sat_min: int = 38,
+    green_delta_a: float = 10.0,
+    detect_white: bool = True,
+    white_sat_max: int = 18,
+    white_val_min: int = 218,
+    white_delta_l: float = 60.0,
+    white_local_bg_diff: float = 24.0,
 ) -> np.ndarray:
-    """Detect unnatural paint/lacquer hues inside body_mask using HSV thresholding."""
+    """Detect unnatural paint/lacquer (including faded green and opaque white) inside body_mask."""
+    inside_body = body_mask > 0
+    if not np.any(inside_body):
+        return np.zeros(img_bgr.shape[:2], dtype=np.uint8)
+
     hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
     h_ch, s_ch, v_ch = cv2.split(hsv)
+    lab = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+    l_ch, a_ch, _ = cv2.split(lab)
 
-    inside_body = body_mask > 0
-    unnatural_hue = (h_ch < natural_h_min) | (h_ch > natural_h_max)
-    raw = inside_body & (s_ch >= sat_min) & (v_ch >= val_min) & unnatural_hue
-    mask = raw.astype(np.uint8) * 255
+    med_l = float(np.median(l_ch[inside_body]))
+    med_a = float(np.median(a_ch[inside_body]))
 
-    if not np.any(mask):
-        return mask
+    color_mask = _detect_color_marks(
+        inside_body=inside_body,
+        body_mask=body_mask,
+        h_ch=h_ch,
+        s_ch=s_ch,
+        v_ch=v_ch,
+        a_ch=a_ch,
+        med_a=med_a,
+        sat_min=sat_min,
+        val_min=val_min,
+        natural_h_min=natural_h_min,
+        natural_h_max=natural_h_max,
+        green_sat_min=green_sat_min,
+        green_delta_a=green_delta_a,
+        min_area=min_area,
+        max_area=max_area,
+    )
 
-    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k_open)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k_close)
-    mask = cv2.bitwise_and(mask, body_mask)
-    return _filter_components_by_area(mask, min_area=min_area, max_area=max_area)
+    if not detect_white:
+        return color_mask
+
+    white_mask = _detect_white_marks(
+        inside_body=inside_body,
+        body_mask=body_mask,
+        s_ch=s_ch,
+        v_ch=v_ch,
+        l_ch=l_ch,
+        med_l=med_l,
+        white_sat_max=white_sat_max,
+        white_val_min=white_val_min,
+        white_delta_l=white_delta_l,
+        white_local_bg_diff=white_local_bg_diff,
+        min_area=min_area,
+        max_area=max_area,
+    )
+    return cv2.bitwise_or(color_mask, white_mask)
 
 
 def _extract_yoloe_instances(result: object, height: int, width: int) -> list[np.ndarray]:
@@ -200,7 +337,7 @@ def main() -> None:
     parser.add_argument(
         "--min-area-ratio",
         type=float,
-        default=0.0005,
+        default=0.0002,
         help="Minimum candidate area as fraction of body_mask area.",
     )
     parser.add_argument(
@@ -222,6 +359,48 @@ def main() -> None:
         type=int,
         default=38,
         help="Upper bound of natural Hermann's yellow-brown hue [0..179].",
+    )
+    parser.add_argument(
+        "--hsv-green-sat-min",
+        type=int,
+        default=38,
+        help="Min HSV saturation for green paint branch [0..255].",
+    )
+    parser.add_argument(
+        "--hsv-green-delta-a",
+        type=float,
+        default=10.0,
+        help="Required LAB-a drop below body median for faded green paint.",
+    )
+    parser.add_argument(
+        "--white",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Enable opaque white paint/glue detection branch inside HSV detector.",
+    )
+    parser.add_argument(
+        "--hsv-white-sat-max",
+        type=int,
+        default=18,
+        help="Max HSV saturation for opaque white paint/glue [0..255].",
+    )
+    parser.add_argument(
+        "--hsv-white-val-min",
+        type=int,
+        default=218,
+        help="Min HSV value for opaque white paint/glue [0..255].",
+    )
+    parser.add_argument(
+        "--hsv-white-delta-l",
+        type=float,
+        default=60.0,
+        help="Required LAB-L elevation above body median for white paint/glue.",
+    )
+    parser.add_argument(
+        "--hsv-white-bg-diff",
+        type=float,
+        default=24.0,
+        help="Required mean LAB-L contrast above local background for white components.",
     )
     args = parser.parse_args()
 
@@ -289,6 +468,13 @@ def main() -> None:
                     natural_h_max=args.hsv_natural_h_max,
                     min_area=min_area,
                     max_area=max_area,
+                    green_sat_min=args.hsv_green_sat_min,
+                    green_delta_a=args.hsv_green_delta_a,
+                    detect_white=args.white,
+                    white_sat_max=args.hsv_white_sat_max,
+                    white_val_min=args.hsv_white_val_min,
+                    white_delta_l=args.hsv_white_delta_l,
+                    white_local_bg_diff=args.hsv_white_bg_diff,
                 )
             else:
                 hsv_mask = np.zeros((h, w), dtype=np.uint8)

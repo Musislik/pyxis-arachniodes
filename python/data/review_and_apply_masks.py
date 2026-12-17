@@ -386,7 +386,7 @@ def main() -> None:
             cv2.imwrite(str(reviewed_root / identity / out_name), it.mask)
 
             sanitized, bboxes = apply_bbox_mask(
-                img_bgr=img,
+                image_bgr=img,
                 mask=it.mask,
                 fill_bgr=NEUTRAL_FILL_BGR,
                 pad_px=args.bbox_pad,
