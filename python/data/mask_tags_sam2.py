@@ -46,6 +46,16 @@ def _resolve_model_ref(model_ref: str) -> str:
     return model_ref
 
 
+TAG_GROUP_COLORS: tuple[tuple[int, int, int], ...] = (
+    (0, 255, 0),
+    (255, 255, 0),
+    (0, 220, 255),
+    (255, 100, 255),
+    (0, 165, 255),
+    (180, 255, 100),
+)
+
+
 def _fit_display_scale(height: int, width: int, max_w: int = 1000, max_h: int = 800) -> float:
     """Compute display scale keeping image within max_w x max_h while preserving clicks."""
     scale = min(max_w / max(1, width), max_h / max(1, height))
@@ -56,14 +66,14 @@ def _draw_sam2_hud(
     img_bgr: np.ndarray,
     existing_mask: np.ndarray,
     preview_mask: np.ndarray | None,
-    points: list[list[int]],
-    labels: list[int],
+    tag_groups: list[tuple[list[list[int]], list[int]]],
+    multi_tag_mode: bool,
     identity: str,
     frame_idx: int,
     num_frames: int,
     status_note: str,
 ) -> tuple[np.ndarray, float]:
-    """Render current frame, existing/preview masks, prompt points, and key hints."""
+    """Render current frame, existing/preview masks, per-tag prompt points, and key hints."""
     vis = overlay_mask_bgr(img_bgr, existing_mask, color_bgr=(0, 0, 255), alpha=0.40)
     if preview_mask is not None and np.any(preview_mask):
         vis = overlay_mask_bgr(vis, preview_mask, color_bgr=(255, 180, 0), alpha=0.45)
@@ -75,42 +85,58 @@ def _draw_sam2_hud(
     interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
     disp = cv2.resize(vis, (disp_w, disp_h), interpolation=interp)
 
-    for (px, py), lbl in zip(points, labels):
-        dx = int(round(px * scale))
-        dy = int(round(py * scale))
-        color = (0, 255, 0) if lbl == 1 else (0, 0, 255)
-        cv2.circle(disp, (dx, dy), 6, color, -1, cv2.LINE_AA)
-        cv2.circle(disp, (dx, dy), 6, (255, 255, 255), 1, cv2.LINE_AA)
+    total_pts = 0
+    for group_idx, (pts, lbls) in enumerate(tag_groups):
+        group_color = TAG_GROUP_COLORS[group_idx % len(TAG_GROUP_COLORS)]
+        for pt_idx, ((px, py), lbl) in enumerate(zip(pts, lbls)):
+            total_pts += 1
+            dx = int(round(px * scale))
+            dy = int(round(py * scale))
+            fill_color = group_color if lbl == 1 else (0, 0, 255)
+            ring_color = (255, 255, 255) if lbl == 1 else group_color
+            cv2.circle(disp, (dx, dy), 6, fill_color, -1, cv2.LINE_AA)
+            cv2.circle(disp, (dx, dy), 6, ring_color, 1, cv2.LINE_AA)
+            if pt_idx == 0:
+                cv2.putText(
+                    disp,
+                    str(group_idx + 1),
+                    (dx + 8, dy - 4),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.45,
+                    group_color,
+                    1,
+                    cv2.LINE_AA,
+                )
 
     bar_h = 54
     canvas = np.zeros((disp_h + bar_h, disp_w, 3), dtype=np.uint8)
     canvas[:disp_h] = disp
     canvas[disp_h:] = (28, 28, 28)
 
+    mode_label = "MULTI (LMB=new)" if multi_tag_mode else "SAME (LMB=+pt)"
     line1 = (
         f"ID: {identity} | Frame {frame_idx + 1}/{num_frames} | "
-        f"Pts: {len(points)} | {status_note}"
+        f"Tags: {len(tag_groups)} ({total_pts} pts) | {mode_label} | {status_note}"
     )
-    line2 = "LMB:+pt RMB:-pt | a/d:step u:undo c:clear p:preview Enter/Space:track s:skip q:quit"
-    cv2.putText(canvas, line1, (8, disp_h + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (240, 240, 240), 1, cv2.LINE_AA)
-    cv2.putText(canvas, line2, (8, disp_h + 43), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (180, 210, 240), 1, cv2.LINE_AA)
+    line2 = "LMB:+pt Shift+LMB:same RMB:-pt | m:mode n:new a/d:step u:undo c:pts x:rst>=cur p:prev Enter:go s:skip q:quit"
+    cv2.putText(canvas, line1, (8, disp_h + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (240, 240, 240), 1, cv2.LINE_AA)
+    cv2.putText(canvas, line2, (8, disp_h + 43), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (180, 210, 240), 1, cv2.LINE_AA)
     return canvas, scale
 
 
 def propagate_from_frame(
     frame_paths: list[Path],
     start_idx: int,
-    points: list[list[int]],
-    labels: list[int],
+    tag_groups: list[tuple[list[list[int]], list[int]]],
     model_ref: str,
     imgsz: int,
     masks_by_idx: list[np.ndarray],
 ) -> None:
-    """Propagate SAM2 masks from start_idx forward using a temporary top-left padded MP4."""
+    """Propagate SAM2 masks for all tag prompt groups from start_idx forward."""
     from ultralytics.models.sam import SAM2VideoPredictor
 
     sub_paths = frame_paths[start_idx:]
-    if not sub_paths:
+    if not sub_paths or not tag_groups:
         return
 
     orig_shapes: list[tuple[int, int]] = []
@@ -156,17 +182,20 @@ def propagate_from_frame(
             save=False,
             verbose=False,
         )
-        predictor = SAM2VideoPredictor(overrides=overrides)
-        results = predictor(source=str(tmp_mp4), points=[points], labels=[labels])
+        # Track each tag group independently to avoid cross-object suppression
+        # (non_overlap_masks) and prompt-padding interference.
+        for pts, lbls in tag_groups:
+            predictor = SAM2VideoPredictor(overrides=overrides)
+            results = predictor(source=str(tmp_mp4), points=[pts], labels=[lbls])
 
-        for offset, res in enumerate(results):
-            target_idx = start_idx + offset
-            if target_idx >= len(masks_by_idx):
-                break
-            ih, iw = orig_shapes[offset]
-            full_mask = rasterize_ultralytics_result_mask(res, height=max_h, width=max_w)
-            cropped_mask = full_mask[:ih, :iw]
-            masks_by_idx[target_idx] = cv2.bitwise_or(masks_by_idx[target_idx], cropped_mask)
+            for offset, res in enumerate(results):
+                target_idx = start_idx + offset
+                if target_idx >= len(masks_by_idx):
+                    break
+                ih, iw = orig_shapes[offset]
+                full_mask = rasterize_ultralytics_result_mask(res, height=max_h, width=max_w)
+                cropped_mask = full_mask[:ih, :iw]
+                masks_by_idx[target_idx] = cv2.bitwise_or(masks_by_idx[target_idx], cropped_mask)
 
 
 def _preview_grid_window(
@@ -303,10 +332,11 @@ def main() -> None:
                 masks_by_idx.append(np.zeros((h, w), dtype=np.uint8))
 
             frame_idx = 0
-            points: list[list[int]] = []
-            labels: list[int] = []
+            tag_groups: list[tuple[list[list[int]], list[int]]] = []
+            multi_tag_mode = True
+            force_new_group = False
             preview_mask: np.ndarray | None = None
-            status_note = "Click tag/paint or press 's' to skip"
+            status_note = "Click tags (each LMB=new tag) or 's' to skip"
 
             state: dict[str, object] = {
                 "scale": 1.0,
@@ -314,8 +344,8 @@ def main() -> None:
                 "img_h": 1,
             }
 
-            def on_mouse(event: int, mx: int, my: int, _flags: int, _param: object) -> None:
-                nonlocal preview_mask, status_note
+            def on_mouse(event: int, mx: int, my: int, flags: int, _param: object) -> None:
+                nonlocal preview_mask, status_note, force_new_group
                 if event not in (cv2.EVENT_LBUTTONDOWN, cv2.EVENT_RBUTTONDOWN):
                     return
                 scale = float(state["scale"])
@@ -325,11 +355,27 @@ def main() -> None:
                 oy = int(round(my / scale))
                 if ox < 0 or oy < 0 or ox >= img_w or oy >= img_h:
                     return
-                lbl = 1 if event == cv2.EVENT_LBUTTONDOWN else 0
-                points.append([ox, oy])
-                labels.append(lbl)
+
+                if event == cv2.EVENT_RBUTTONDOWN:
+                    if not tag_groups:
+                        status_note = "Click +pt on a tag first"
+                        return
+                    tag_groups[-1][0].append([ox, oy])
+                    tag_groups[-1][1].append(0)
+                    preview_mask = None
+                    status_note = f"Added -pt to tag #{len(tag_groups)}"
+                    return
+
+                same_tag = bool(flags & cv2.EVENT_FLAG_SHIFTKEY) or not multi_tag_mode
+                if not tag_groups or force_new_group or not same_tag:
+                    tag_groups.append(([[ox, oy]], [1]))
+                    force_new_group = False
+                    status_note = f"Added tag #{len(tag_groups)}"
+                else:
+                    tag_groups[-1][0].append([ox, oy])
+                    tag_groups[-1][1].append(1)
+                    status_note = f"Added +pt to tag #{len(tag_groups)}"
                 preview_mask = None
-                status_note = "Added +pt" if lbl == 1 else "Added -pt"
 
             cv2.setMouseCallback(window_name, on_mouse)
 
@@ -344,8 +390,8 @@ def main() -> None:
                     img_bgr=cur_img,
                     existing_mask=masks_by_idx[frame_idx],
                     preview_mask=preview_mask,
-                    points=points,
-                    labels=labels,
+                    tag_groups=tag_groups,
+                    multi_tag_mode=multi_tag_mode,
                     identity=identity,
                     frame_idx=frame_idx,
                     num_frames=len(frame_paths),
@@ -363,48 +409,67 @@ def main() -> None:
                 if key in (ord("a"), ord(",")):
                     if frame_idx > 0:
                         frame_idx -= 1
-                        points.clear()
-                        labels.clear()
+                        tag_groups.clear()
+                        force_new_group = False
                         preview_mask = None
                         status_note = "Stepped back"
                 elif key in (ord("d"), ord(".")):
                     if frame_idx < len(frame_paths) - 1:
                         frame_idx += 1
-                        points.clear()
-                        labels.clear()
+                        tag_groups.clear()
+                        force_new_group = False
                         preview_mask = None
                         status_note = "Stepped forward"
+                elif key == ord("m"):
+                    multi_tag_mode = not multi_tag_mode
+                    force_new_group = False
+                    status_note = "Mode: MULTI (LMB=new tag)" if multi_tag_mode else "Mode: SAME (LMB=+pt)"
+                elif key == ord("n"):
+                    force_new_group = True
+                    status_note = f"Next LMB starts tag #{len(tag_groups) + 1}"
                 elif key == ord("u"):
-                    if points:
-                        points.pop()
-                        labels.pop()
+                    if tag_groups:
+                        pts, lbls = tag_groups[-1]
+                        pts.pop()
+                        lbls.pop()
+                        if not pts:
+                            tag_groups.pop()
                         preview_mask = None
                         status_note = "Undid point"
                 elif key == ord("c"):
-                    points.clear()
-                    labels.clear()
+                    tag_groups.clear()
+                    force_new_group = False
                     preview_mask = None
-                    status_note = "Cleared points"
+                    status_note = "Cleared all tags"
+                elif key == ord("x"):
+                    for idx in range(frame_idx, len(masks_by_idx)):
+                        masks_by_idx[idx].fill(0)
+                    preview_mask = None
+                    status_note = f"Cleared masks from frame {frame_idx + 1}..{len(frame_paths)}"
                 elif key == ord("p"):
-                    if not points:
+                    if not tag_groups:
                         status_note = "Add at least 1 point before preview"
                         continue
                     if sam_single_model is None:
                         from ultralytics import SAM
 
                         sam_single_model = SAM(model_ref)
-                    res = sam_single_model.predict(
-                        cur_img,
-                        points=[points],
-                        labels=[labels],
-                        imgsz=args.imgsz,
-                        half=False,
-                        verbose=False,
-                    )
-                    if res:
-                        ih, iw = cur_img.shape[:2]
-                        preview_mask = rasterize_ultralytics_result_mask(res[0], height=ih, width=iw)
-                        status_note = "Single-frame preview ready"
+                    ih, iw = cur_img.shape[:2]
+                    combined_preview = np.zeros((ih, iw), dtype=np.uint8)
+                    for pts, lbls in tag_groups:
+                        res = sam_single_model.predict(
+                            cur_img,
+                            points=[pts],
+                            labels=[lbls],
+                            imgsz=args.imgsz,
+                            half=False,
+                            verbose=False,
+                        )
+                        if res:
+                            tag_mask = rasterize_ultralytics_result_mask(res[0], height=ih, width=iw)
+                            combined_preview = cv2.bitwise_or(combined_preview, tag_mask)
+                    preview_mask = combined_preview
+                    status_note = f"Preview ready ({len(tag_groups)} tags)"
                 elif key == ord("s"):
                     id_mask_dir.mkdir(parents=True, exist_ok=True)
                     for mp, m_arr in zip(expected_mask_paths, masks_by_idx):
@@ -412,15 +477,17 @@ def main() -> None:
                     print(f"  {identity}: saved/skipped ({len(frame_paths)} masks).")
                     break
                 elif key in (13, 10, 32):
-                    if not points:
-                        status_note = "Click at least 1 point (or 's' to skip)"
+                    if not tag_groups:
+                        status_note = "Click at least 1 tag (or 's' to skip)"
                         continue
-                    print(f"  {identity}: tracking with SAM2 from frame {frame_idx + 1}/{len(frame_paths)}...")
+                    print(
+                        f"  {identity}: tracking {len(tag_groups)} tag(s) with SAM2 "
+                        f"from frame {frame_idx + 1}/{len(frame_paths)}..."
+                    )
                     propagate_from_frame(
                         frame_paths=frame_paths,
                         start_idx=frame_idx,
-                        points=points,
-                        labels=labels,
+                        tag_groups=tag_groups,
                         model_ref=model_ref,
                         imgsz=args.imgsz,
                         masks_by_idx=masks_by_idx,
@@ -442,17 +509,17 @@ def main() -> None:
                         print(f"  {identity}: saved {len(frame_paths)} SAM2 masks.")
                         break
                     if action == "refine":
-                        points.clear()
-                        labels.clear()
+                        tag_groups.clear()
+                        force_new_group = False
                         preview_mask = None
-                        status_note = "Select frame & click new/correction points"
+                        status_note = "Select frame & click new/correction tags"
                     elif action == "reset":
                         masks_by_idx = [np.zeros_like(m) for m in masks_by_idx]
-                        points.clear()
-                        labels.clear()
+                        tag_groups.clear()
+                        force_new_group = False
                         preview_mask = None
                         frame_idx = 0
-                        status_note = "Masks cleared; click points to re-track"
+                        status_note = "Masks cleared; click tags to re-track"
                     elif action == "quit":
                         quit_all = True
                         break
