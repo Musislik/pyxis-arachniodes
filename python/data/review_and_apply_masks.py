@@ -116,7 +116,7 @@ def run_interactive_review(
         return
 
     window_name = "Review & Edit Tag Masks"
-    cv2.namedWindow(window_name, cv2.WINDOW_AUTOSIZE)
+    cv2.namedWindow(window_name, cv2.WINDOW_AUTOSIZE | getattr(cv2, "WINDOW_GUI_NORMAL", 0))
 
     pos = 0
     radius = max(1, brush_radius)

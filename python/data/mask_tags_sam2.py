@@ -308,7 +308,7 @@ def main() -> None:
 
     sam_single_model = None
     window_name = "SAM2 Tag Masker"
-    cv2.namedWindow(window_name, cv2.WINDOW_AUTOSIZE)
+    cv2.namedWindow(window_name, cv2.WINDOW_AUTOSIZE | getattr(cv2, "WINDOW_GUI_NORMAL", 0))
 
     try:
         for identity, frame_paths in identities.items():
