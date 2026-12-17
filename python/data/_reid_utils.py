@@ -75,36 +75,35 @@ def _non_hidden_subdirs(directory: Path) -> list[Path]:
 
 
 def discover_identities(root_dir: Path) -> dict[str, list[Path]]:
-    """Discover {identity: [image_paths]} under root_dir, handling wrapper/nested/flat layouts."""
+    """Discover {identity: [image_paths]} under root_dir, handling wrapper/category/nested/flat layouts."""
     if not root_dir.is_dir():
         return {}
 
-    current = root_dir
-    while True:
-        direct_imgs = _list_direct_images(current)
-        subdirs = _non_hidden_subdirs(current)
-        if not direct_imgs and len(subdirs) == 1:
-            inner = subdirs[0]
-            inner_direct = _list_direct_images(inner)
-            inner_subdirs = _non_hidden_subdirs(inner)
-            if not inner_direct and any(_list_images_recursive(d) for d in inner_subdirs):
-                current = inner
-                continue
-        break
-
-    direct_imgs = _list_direct_images(current)
-    subdirs = _non_hidden_subdirs(current)
-
     identities: dict[str, list[Path]] = {}
-    for sub in subdirs:
-        imgs = _list_images_recursive(sub)
-        if imgs:
-            identities[sub.name] = imgs
 
-    if not identities and direct_imgs:
-        identities[current.name] = direct_imgs
+    def _walk(directory: Path) -> None:
+        direct_imgs = _list_direct_images(directory)
+        subdirs = _non_hidden_subdirs(directory)
 
-    return identities
+        if direct_imgs and directory != root_dir:
+            imgs = _list_images_recursive(directory)
+            if imgs:
+                identities[directory.name] = imgs
+            return
+
+        if not subdirs:
+            if direct_imgs:
+                identities[directory.name] = direct_imgs
+            return
+
+        for sub in subdirs:
+            _walk(sub)
+
+        if not identities and direct_imgs:
+            identities[directory.name] = direct_imgs
+
+    _walk(root_dir)
+    return dict(sorted(identities.items(), key=lambda kv: natural_sort_key(kv[0])))
 
 
 def unique_output_stems(paths: list[Path], identity_root: Path | None = None) -> list[str]:

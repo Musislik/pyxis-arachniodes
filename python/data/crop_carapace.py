@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import csv
+import os
 from pathlib import Path
 
 import cv2
@@ -154,6 +156,98 @@ def _draw_mask_contour(img_bgr: np.ndarray, body_mask: np.ndarray) -> np.ndarray
     return vis
 
 
+def _read_bgr_image(src_path: Path) -> np.ndarray:
+    """Read an image file and normalize grayscale/BGRA inputs to 3-channel BGR."""
+    img = cv2.imread(str(src_path), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        raise RuntimeError(f"Could not read image: {src_path}")
+    if img.ndim == 2:
+        return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    if img.shape[2] == 4:
+        return cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
+    return img
+
+
+def _init_worker() -> None:
+    """Pin OpenCV to a single thread inside each worker process to avoid oversubscription."""
+    cv2.setNumThreads(1)
+
+
+def _build_manifest_row(
+    identity: str,
+    out_name: str,
+    src_path: Path,
+    src_w: int,
+    src_h: int,
+    bbox: tuple[int, int, int, int],
+    crop_img: np.ndarray,
+    crop_mask: np.ndarray,
+    status: str,
+) -> dict[str, str | int | float]:
+    """Create one CSV manifest row for a cropped image."""
+    cx1, cy1, cx2, cy2 = bbox
+    crop_h, crop_w = crop_img.shape[:2]
+    body_ratio = float(np.count_nonzero(crop_mask)) / float(max(1, crop_h * crop_w))
+    return {
+        "identity": identity,
+        "filename": out_name,
+        "src_path": str(src_path),
+        "src_w": src_w,
+        "src_h": src_h,
+        "crop_x1": cx1,
+        "crop_y1": cy1,
+        "crop_x2": cx2,
+        "crop_y2": cy2,
+        "crop_w": crop_w,
+        "crop_h": crop_h,
+        "body_ratio": f"{body_ratio:.4f}",
+        "status": status,
+    }
+
+
+def _process_black_bg_task(
+    task: tuple[str, Path, Path, Path, int, int, int, int, float, bool],
+) -> tuple[str, dict[str, str | int | float], Path, Path, str]:
+    """Worker entrypoint for black_bg cropping and PNG writing."""
+    (
+        identity,
+        src_path,
+        out_img_path,
+        out_mask_path,
+        black_thresh,
+        open_kernel,
+        close_kernel,
+        erode_px,
+        pad_ratio,
+        clean_bg,
+    ) = task
+    img = _read_bgr_image(src_path)
+    src_h, src_w = img.shape[:2]
+    crop_img, crop_mask, bbox, status = segment_black_bg(
+        img_bgr=img,
+        black_thresh=black_thresh,
+        open_kernel=open_kernel,
+        close_kernel=close_kernel,
+        erode_px=erode_px,
+        pad_ratio=pad_ratio,
+        clean_bg=clean_bg,
+    )
+    cv2.imwrite(str(out_img_path), crop_img)
+    cv2.imwrite(str(out_mask_path), crop_mask)
+    row = _build_manifest_row(
+        identity=identity,
+        out_name=out_img_path.name,
+        src_path=src_path,
+        src_w=src_w,
+        src_h=src_h,
+        bbox=bbox,
+        crop_img=crop_img,
+        crop_mask=crop_mask,
+        status=status,
+    )
+    return identity, row, out_img_path, out_mask_path, status
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Clean background remnants and produce tight carapace crops + body masks."
@@ -225,6 +319,12 @@ def main() -> None:
         default=3,
         help="Number of preview tiles per identity in crop_grid.jpg.",
     )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=os.cpu_count() or 1,
+        help="Worker processes for black_bg mode (1 disables multiprocessing).",
+    )
     args = parser.parse_args()
 
     if not args.input_dir.is_dir():
@@ -250,77 +350,96 @@ def main() -> None:
 
     manifest_rows: list[dict[str, str | int | float]] = []
     preview_tiles: list[tuple[np.ndarray, str]] = []
+    saved_by_id: dict[str, list[tuple[Path, Path, str]]] = {identity: [] for identity in identities}
     total_images = 0
     fallback_count = 0
 
-    for identity, paths in identities.items():
-        id_crop_dir = cropped_root / identity
-        id_mask_dir = masks_root / identity
-        id_crop_dir.mkdir(parents=True, exist_ok=True)
-        id_mask_dir.mkdir(parents=True, exist_ok=True)
+    for identity in identities:
+        (cropped_root / identity).mkdir(parents=True, exist_ok=True)
+        (masks_root / identity).mkdir(parents=True, exist_ok=True)
 
-        stems = unique_output_stems(paths)
-        id_saved: list[tuple[Path, Path, str]] = []
-
-        for src_path, stem in zip(paths, stems):
-            img = cv2.imread(str(src_path), cv2.IMREAD_UNCHANGED)
-            if img is None:
-                raise RuntimeError(f"Could not read image: {src_path}")
-            if img.ndim == 2:
-                img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-            elif img.shape[2] == 4:
-                img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
-
-            src_h, src_w = img.shape[:2]
-            if args.mode == "black_bg":
-                crop_img, crop_mask, (cx1, cy1, cx2, cy2), status = segment_black_bg(
-                    img_bgr=img,
-                    black_thresh=args.black_thresh,
-                    open_kernel=args.open_kernel,
-                    close_kernel=args.close_kernel,
-                    erode_px=args.erode_px,
-                    pad_ratio=args.pad_ratio,
-                    clean_bg=args.clean_bg,
+    if args.mode == "black_bg":
+        tasks: list[tuple[str, Path, Path, Path, int, int, int, int, float, bool]] = []
+        for identity, paths in identities.items():
+            id_crop_dir = cropped_root / identity
+            id_mask_dir = masks_root / identity
+            for src_path, stem in zip(paths, unique_output_stems(paths)):
+                out_name = f"{stem}.png"
+                tasks.append(
+                    (
+                        identity,
+                        src_path,
+                        id_crop_dir / out_name,
+                        id_mask_dir / out_name,
+                        args.black_thresh,
+                        args.open_kernel,
+                        args.close_kernel,
+                        args.erode_px,
+                        args.pad_ratio,
+                        args.clean_bg,
+                    )
                 )
-            else:
-                crop_img, crop_mask, (cx1, cy1, cx2, cy2), status = segment_yolo(
+
+        workers = max(1, args.workers)
+        if workers > 1 and len(tasks) > 1:
+            with ProcessPoolExecutor(
+                max_workers=min(workers, len(tasks)),
+                initializer=_init_worker,
+            ) as executor:
+                results = executor.map(_process_black_bg_task, tasks, chunksize=8)
+                for identity, row, out_img_path, out_mask_path, status in results:
+                    if status != "ok":
+                        fallback_count += 1
+                    manifest_rows.append(row)
+                    saved_by_id[identity].append((out_img_path, out_mask_path, status))
+                    total_images += 1
+        else:
+            for task in tasks:
+                identity, row, out_img_path, out_mask_path, status = _process_black_bg_task(task)
+                if status != "ok":
+                    fallback_count += 1
+                manifest_rows.append(row)
+                saved_by_id[identity].append((out_img_path, out_mask_path, status))
+                total_images += 1
+    else:
+        for identity, paths in identities.items():
+            id_crop_dir = cropped_root / identity
+            id_mask_dir = masks_root / identity
+            for src_path, stem in zip(paths, unique_output_stems(paths)):
+                img = _read_bgr_image(src_path)
+                src_h, src_w = img.shape[:2]
+                crop_img, crop_mask, bbox, status = segment_yolo(
                     img_bgr=img,
                     yolo_model=yolo_model,
                     conf=args.conf,
                     pad_ratio=args.pad_ratio,
                 )
+                if status != "ok":
+                    fallback_count += 1
 
-            if status != "ok":
-                fallback_count += 1
+                out_name = f"{stem}.png"
+                out_img_path = id_crop_dir / out_name
+                out_mask_path = id_mask_dir / out_name
+                cv2.imwrite(str(out_img_path), crop_img)
+                cv2.imwrite(str(out_mask_path), crop_mask)
 
-            out_name = f"{stem}.png"
-            out_img_path = id_crop_dir / out_name
-            out_mask_path = id_mask_dir / out_name
-            cv2.imwrite(str(out_img_path), crop_img)
-            cv2.imwrite(str(out_mask_path), crop_mask)
+                manifest_rows.append(
+                    _build_manifest_row(
+                        identity=identity,
+                        out_name=out_name,
+                        src_path=src_path,
+                        src_w=src_w,
+                        src_h=src_h,
+                        bbox=bbox,
+                        crop_img=crop_img,
+                        crop_mask=crop_mask,
+                        status=status,
+                    )
+                )
+                saved_by_id[identity].append((out_img_path, out_mask_path, status))
+                total_images += 1
 
-            crop_h, crop_w = crop_img.shape[:2]
-            body_ratio = float(np.count_nonzero(crop_mask)) / float(max(1, crop_h * crop_w))
-            manifest_rows.append(
-                {
-                    "identity": identity,
-                    "filename": out_name,
-                    "src_path": str(src_path),
-                    "src_w": src_w,
-                    "src_h": src_h,
-                    "crop_x1": cx1,
-                    "crop_y1": cy1,
-                    "crop_x2": cx2,
-                    "crop_y2": cy2,
-                    "crop_w": crop_w,
-                    "crop_h": crop_h,
-                    "body_ratio": f"{body_ratio:.4f}",
-                    "status": status,
-                }
-            )
-            id_saved.append((out_img_path, out_mask_path, status))
-            total_images += 1
-
+    for identity, id_saved in saved_by_id.items():
         for img_p, mask_p, status in select_evenly_spaced(id_saved, args.preview_samples):
             vis_img = cv2.imread(str(img_p))
             vis_mask = cv2.imread(str(mask_p), cv2.IMREAD_GRAYSCALE)
