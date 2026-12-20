@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,6 +43,86 @@ class FrameItem:
     mask: np.ndarray
     height: int
     width: int
+    dirty: bool = False
+
+
+def _mask_rel_key(item: FrameItem) -> str:
+    """Return stable relative key '<identity>/<stem>.png' for progress tracking."""
+    return f"{item.identity}/{item.img_path.stem}.png"
+
+
+def _save_mask_atomic(path: Path, mask: np.ndarray) -> None:
+    """Atomically save a binary PNG mask without losing existing data on interruption."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ok, buf = cv2.imencode(".png", mask)
+    if not ok:
+        raise RuntimeError(f"Failed to encode mask PNG: {path}")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.stem}_", suffix=".png.tmp", dir=path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(buf.tobytes())
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _load_review_progress(progress_path: Path) -> dict[str, object]:
+    """Load interactive review progress JSON, returning empty defaults if missing/corrupt."""
+    if not progress_path.is_file():
+        return {"last_frame": None, "reviewed": []}
+    try:
+        data = json.loads(progress_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {"last_frame": None, "reviewed": []}
+
+
+def _save_review_progress(
+    progress_path: Path,
+    last_frame: str | None,
+    reviewed: set[str],
+) -> None:
+    """Atomically persist interactive review progress JSON."""
+    progress_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "last_frame": last_frame,
+        "reviewed": sorted(reviewed),
+    }
+    fd, tmp_name = tempfile.mkstemp(prefix=".review_progress_", suffix=".tmp", dir=progress_path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2, ensure_ascii=False)
+        os.replace(tmp_path, progress_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _load_mask_from_dir(
+    masks_dir: Path | None,
+    identity: str,
+    img_path: Path,
+    height: int,
+    width: int,
+) -> np.ndarray | None:
+    """Load matching binary tag mask from masks_dir, or return None if not found."""
+    if masks_dir is not None and masks_dir.is_dir():
+        for candidate in (
+            masks_dir / identity / f"{img_path.stem}.png",
+            masks_dir / identity / img_path.name,
+        ):
+            if candidate.is_file():
+                loaded = cv2.imread(str(candidate), cv2.IMREAD_GRAYSCALE)
+                if loaded is not None:
+                    if loaded.shape[:2] != (height, width):
+                        loaded = cv2.resize(loaded, (width, height), interpolation=cv2.INTER_NEAREST)
+                    return (loaded > 0).astype(np.uint8) * 255
+    return None
 
 
 def _load_tag_mask(
@@ -51,17 +133,9 @@ def _load_tag_mask(
     width: int,
 ) -> np.ndarray:
     """Load matching binary tag mask or return an all-zero mask if missing."""
-    if tag_masks_dir is not None and tag_masks_dir.is_dir():
-        for candidate in (
-            tag_masks_dir / identity / f"{img_path.stem}.png",
-            tag_masks_dir / identity / img_path.name,
-        ):
-            if candidate.is_file():
-                loaded = cv2.imread(str(candidate), cv2.IMREAD_GRAYSCALE)
-                if loaded is not None:
-                    if loaded.shape[:2] != (height, width):
-                        loaded = cv2.resize(loaded, (width, height), interpolation=cv2.INTER_NEAREST)
-                    return (loaded > 0).astype(np.uint8) * 255
+    loaded = _load_mask_from_dir(tag_masks_dir, identity, img_path, height=height, width=width)
+    if loaded is not None:
+        return loaded
     return np.zeros((height, width), dtype=np.uint8)
 
 
@@ -103,31 +177,126 @@ def _render_pair_canvas(
     return pair, scale, disp_w
 
 
+def _find_cluster_at(
+    mask: np.ndarray,
+    x: int,
+    y: int,
+    bbox_pad: int,
+    min_area: int,
+) -> tuple[np.ndarray, int] | None:
+    """Locate the connected mask component at (x, y), preferring an exact pixel hit."""
+    if mask is None or mask.size == 0:
+        return None
+    h, w = mask.shape[:2]
+    if x < 0 or y < 0 or x >= w or y >= h:
+        return None
+    binary = (mask > 0).astype(np.uint8)
+    if not np.any(binary):
+        return None
+
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    hit_label = int(labels[y, x])
+    if hit_label > 0:
+        return labels, hit_label
+
+    best_label = 0
+    best_box_area: int | None = None
+    for label_idx in range(1, num_labels):
+        area = int(stats[label_idx, cv2.CC_STAT_AREA])
+        if area < min_area:
+            continue
+        bx = int(stats[label_idx, cv2.CC_STAT_LEFT])
+        by = int(stats[label_idx, cv2.CC_STAT_TOP])
+        bw = int(stats[label_idx, cv2.CC_STAT_WIDTH])
+        bh = int(stats[label_idx, cv2.CC_STAT_HEIGHT])
+        x1 = max(0, bx - bbox_pad)
+        y1 = max(0, by - bbox_pad)
+        x2 = min(w, bx + bw + bbox_pad)
+        y2 = min(h, by + bh + bbox_pad)
+        if x1 <= x < x2 and y1 <= y < y2:
+            box_area = (x2 - x1) * (y2 - y1)
+            if best_box_area is None or box_area < best_box_area:
+                best_box_area = box_area
+                best_label = label_idx
+
+    if best_label > 0:
+        return labels, best_label
+    return None
+
+
+def _delete_mask_cluster(
+    mask: np.ndarray,
+    x: int,
+    y: int,
+    bbox_pad: int,
+    min_area: int,
+) -> int:
+    """Erase the connected mask component at (x, y) in place; return erased pixel count."""
+    found = _find_cluster_at(mask, x, y, bbox_pad=bbox_pad, min_area=min_area)
+    if found is None:
+        return 0
+    labels, target_label = found
+    cluster_pixels = labels == target_label
+    erased = int(np.count_nonzero(cluster_pixels))
+    mask[cluster_pixels] = 0
+    return erased
+
+
 def run_interactive_review(
     items: list[FrameItem],
     review_indices: list[int],
     bbox_pad: int,
     min_area: int,
     brush_radius: int,
-) -> None:
-    """Interactively inspect and paint/erase masks in an OpenCV window."""
+    save_masks_dir: Path | None = None,
+    progress_path: Path | None = None,
+    start_pos: int = 0,
+    reviewed_keys: set[str] | None = None,
+) -> int:
+    """Interactively inspect and paint/erase masks in an OpenCV window.
+
+    Returns the number of masks saved to disk during the session.
+    """
     if not review_indices:
         print("No frames match interactive review filter.")
-        return
+        return 0
 
     window_name = "Review & Edit Tag Masks"
     cv2.namedWindow(window_name, cv2.WINDOW_AUTOSIZE | getattr(cv2, "WINDOW_GUI_NORMAL", 0))
 
-    pos = 0
+    pos = max(0, min(start_pos, len(review_indices) - 1))
     radius = max(1, brush_radius)
     painting_val: int | None = None
+    suppress_erase_drag = False
     last_pt: tuple[int, int] | None = None
+    hover_pt: tuple[int, int] | None = None
+    status_note = ""
+    reviewed = set(reviewed_keys) if reviewed_keys is not None else set()
+    saved_count = 0
 
     state: dict[str, object] = {
         "scale": 1.0,
         "panel_w": 1,
-        "item_idx": review_indices[0],
+        "item_idx": review_indices[pos],
     }
+
+    def _save_item(item: FrameItem, force: bool = False) -> bool:
+        nonlocal saved_count
+        if save_masks_dir is None:
+            return False
+        if not force and not item.dirty:
+            return False
+        out_path = save_masks_dir / item.identity / f"{item.img_path.stem}.png"
+        _save_mask_atomic(out_path, item.mask)
+        item.dirty = False
+        saved_count += 1
+        return True
+
+    def _persist_progress(cur_item: FrameItem, mark_reviewed: bool = False) -> None:
+        if mark_reviewed:
+            reviewed.add(_mask_rel_key(cur_item))
+        if progress_path is not None:
+            _save_review_progress(progress_path, last_frame=_mask_rel_key(cur_item), reviewed=reviewed)
 
     def _map_to_orig(mx: int, my: int) -> tuple[int, int] | None:
         scale = float(state["scale"])
@@ -141,37 +310,83 @@ def run_interactive_review(
             return None
         return ox, oy
 
-    def on_mouse(event: int, mx: int, my: int, flags: int, _param: object) -> None:
-        nonlocal painting_val, last_pt
+    def _erase_cluster_at(pt: tuple[int, int] | None) -> None:
+        nonlocal status_note
+        if pt is None:
+            status_note = "Move cursor over left panel to delete a cluster"
+            return
         item = items[int(state["item_idx"])]
+        erased = _delete_mask_cluster(
+            item.mask,
+            pt[0],
+            pt[1],
+            bbox_pad=bbox_pad,
+            min_area=min_area,
+        )
+        if erased > 0:
+            item.dirty = True
+            status_note = f"Deleted cluster ({erased} px)"
+        else:
+            status_note = "No mask cluster at cursor"
 
-        if event == cv2.EVENT_LBUTTONDOWN:
+    def _reset_pointer_state() -> None:
+        nonlocal painting_val, suppress_erase_drag, last_pt, hover_pt, status_note
+        painting_val = None
+        suppress_erase_drag = False
+        last_pt = None
+        hover_pt = None
+        status_note = ""
+
+    def on_mouse(event: int, mx: int, my: int, flags: int, _param: object) -> None:
+        nonlocal painting_val, suppress_erase_drag, last_pt, hover_pt
+        item = items[int(state["item_idx"])]
+        pt = _map_to_orig(mx, my)
+        hover_pt = pt
+
+        if event == cv2.EVENT_MBUTTONDOWN:
+            painting_val = None
+            last_pt = None
+            _erase_cluster_at(pt)
+        elif event == cv2.EVENT_LBUTTONDOWN:
+            suppress_erase_drag = False
             painting_val = 255
-            pt = _map_to_orig(mx, my)
             if pt is not None:
                 cv2.circle(item.mask, pt, radius, 255, -1)
+                item.dirty = True
                 last_pt = pt
         elif event == cv2.EVENT_RBUTTONDOWN:
+            if flags & cv2.EVENT_FLAG_SHIFTKEY:
+                painting_val = None
+                last_pt = None
+                suppress_erase_drag = True
+                _erase_cluster_at(pt)
+                return
+            suppress_erase_drag = False
             painting_val = 0
-            pt = _map_to_orig(mx, my)
             if pt is not None:
                 cv2.circle(item.mask, pt, radius, 0, -1)
+                item.dirty = True
                 last_pt = pt
         elif event == cv2.EVENT_MOUSEMOVE:
+            if suppress_erase_drag:
+                return
             active_val = painting_val
             if active_val is None:
                 if flags & cv2.EVENT_FLAG_LBUTTON:
                     active_val = 255
                 elif flags & cv2.EVENT_FLAG_RBUTTON:
                     active_val = 0
-            if active_val is not None:
-                pt = _map_to_orig(mx, my)
-                if pt is not None:
-                    if last_pt is not None:
-                        cv2.line(item.mask, last_pt, pt, active_val, thickness=max(1, radius * 2))
-                    cv2.circle(item.mask, pt, radius, active_val, -1)
-                    last_pt = pt
-        elif event in (cv2.EVENT_LBUTTONUP, cv2.EVENT_RBUTTONUP):
+            if active_val is not None and pt is not None:
+                if last_pt is not None:
+                    cv2.line(item.mask, last_pt, pt, active_val, thickness=max(1, radius * 2))
+                cv2.circle(item.mask, pt, radius, active_val, -1)
+                item.dirty = True
+                last_pt = pt
+        elif event == cv2.EVENT_RBUTTONUP:
+            painting_val = None
+            last_pt = None
+            suppress_erase_drag = False
+        elif event == cv2.EVENT_LBUTTONUP:
             painting_val = None
             last_pt = None
 
@@ -196,19 +411,24 @@ def run_interactive_review(
                 state["scale"] = disp_scale
                 state["panel_w"] = panel_w
 
-                bar_h = 54
+                bar_h = 74
                 canvas = np.zeros((pair.shape[0] + bar_h, pair.shape[1], 3), dtype=np.uint8)
                 canvas[: pair.shape[0]] = pair
                 canvas[pair.shape[0] :] = (28, 28, 28)
 
+                dirty_mark = " *" if item.dirty else ""
                 line1 = (
-                    f"[{pos + 1}/{len(review_indices)}] {item.identity}/{item.img_path.name} | "
+                    f"[{pos + 1}/{len(review_indices)}] {item.identity}/{item.img_path.name}{dirty_mark} | "
                     f"Brush: {radius}px | Left: paint/boxes | Right: neutral fill"
                 )
                 line2 = (
-                    "LMB:paint RMB:erase | +/- or [/]:brush | c:clear | "
-                    "Enter/Space/n:next | b/Backspace:prev | q/Esc:save & exit"
+                    "LMB:paint | RMB:erase | MMB/Shift+RMB/x:del cluster | "
+                    "+/- or [/]:brush | c:clear | s:save"
                 )
+                line3 = "Enter/Space/n:save & next | b/Backspace:save & prev | q/Esc:save & exit"
+                if status_note:
+                    line3 = f"{line3} | {status_note}"
+
                 cv2.putText(
                     canvas,
                     line1,
@@ -222,39 +442,76 @@ def run_interactive_review(
                 cv2.putText(
                     canvas,
                     line2,
-                    (10, pair.shape[0] + 43),
+                    (10, pair.shape[0] + 42),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.42,
                     (180, 210, 240),
                     1,
                     cv2.LINE_AA,
                 )
+                cv2.putText(
+                    canvas,
+                    line3,
+                    (10, pair.shape[0] + 63),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.42,
+                    (150, 230, 170) if status_note else (180, 210, 240),
+                    1,
+                    cv2.LINE_AA,
+                )
 
                 cv2.imshow(window_name, canvas)
                 key = cv2.waitKey(25) & 0xFF
+                try:
+                    if cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1:
+                        _save_item(item)
+                        _persist_progress(item, mark_reviewed=False)
+                        return saved_count
+                except cv2.error:
+                    pass
                 if key == 255:
                     continue
                 if key in (ord("q"), 27):
-                    return
+                    _save_item(item)
+                    _persist_progress(item, mark_reviewed=False)
+                    return saved_count
                 if key in (13, 10, 32, ord("n")):
+                    _save_item(item)
+                    _persist_progress(item, mark_reviewed=True)
                     pos += 1
-                    painting_val = None
-                    last_pt = None
+                    _reset_pointer_state()
                     break
                 if key in (ord("b"), 8, 127):
+                    _save_item(item)
                     if pos > 0:
                         pos -= 1
-                        painting_val = None
-                        last_pt = None
+                        _persist_progress(items[review_indices[pos]], mark_reviewed=False)
+                        _reset_pointer_state()
                         break
+                    _persist_progress(item, mark_reviewed=False)
+                elif key == ord("s"):
+                    if _save_item(item, force=True):
+                        _persist_progress(item, mark_reviewed=False)
+                        status_note = f"Saved {item.img_path.stem}.png"
+                elif key == ord("x"):
+                    _erase_cluster_at(hover_pt)
                 elif key == ord("c"):
                     item.mask.fill(0)
+                    item.dirty = True
+                    status_note = "Cleared full mask"
                 elif key in (ord("+"), ord("="), ord("]")):
                     radius = min(80, radius + 2)
                 elif key in (ord("-"), ord("_"), ord("[")):
                     radius = max(1, radius - 2)
     finally:
+        for it in items:
+            if it.dirty:
+                _save_item(it)
+        if 0 <= pos < len(review_indices):
+            _persist_progress(items[review_indices[pos]], mark_reviewed=False)
         cv2.destroyAllWindows()
+
+    return saved_count
 
 
 def main() -> None:
@@ -284,6 +541,22 @@ def main() -> None:
         type=Path,
         default=REPO_ROOT / "photo" / "re-id_work" / "04_sanitized",
         help="Output root for sanitized/, reviewed_masks/, previews/, and manifest.csv.",
+    )
+    parser.add_argument(
+        "--save-masks-dir",
+        type=Path,
+        default=None,
+        help="Dedicated directory for saving editable masks incrementally (default: <out-dir>/reviewed_masks).",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Prefer existing masks in --save-masks-dir over --tag-masks-dir and resume at last saved frame.",
+    )
+    parser.add_argument(
+        "--masks-only",
+        action="store_true",
+        help="Only save editable masks (skip generating sanitized/, previews/, and manifest.csv).",
     )
     parser.add_argument(
         "--interactive",
@@ -331,30 +604,96 @@ def main() -> None:
     if not identities:
         raise RuntimeError(f"No images discovered under {args.cropped_dir}")
 
+    reviewed_root = args.save_masks_dir if args.save_masks_dir is not None else args.out_dir / "reviewed_masks"
+    progress_path = reviewed_root / ".review_progress.json"
+
+    if not args.resume and reviewed_root.is_dir() and any(reviewed_root.rglob("*.png")):
+        print(
+            f"Note: {reviewed_root} already contains mask PNGs. "
+            f"Pass --resume to continue from them instead of reloading --tag-masks-dir."
+        )
+
     items: list[FrameItem] = []
+    loaded_from_saved = 0
+    loaded_from_input = 0
     for identity, paths in identities.items():
         for p in paths:
             img = cv2.imread(str(p))
             if img is None:
                 raise RuntimeError(f"Could not read image: {p}")
             h, w = img.shape[:2]
-            mask = _load_tag_mask(args.tag_masks_dir, identity, p, height=h, width=w)
+            saved_mask = (
+                _load_mask_from_dir(reviewed_root, identity, p, height=h, width=w)
+                if args.resume
+                else None
+            )
+            if saved_mask is not None:
+                mask = saved_mask
+                loaded_from_saved += 1
+            else:
+                input_mask = _load_mask_from_dir(args.tag_masks_dir, identity, p, height=h, width=w)
+                if input_mask is not None:
+                    mask = input_mask
+                    loaded_from_input += 1
+                else:
+                    mask = np.zeros((h, w), dtype=np.uint8)
             items.append(FrameItem(identity=identity, img_path=p, mask=mask, height=h, width=w))
+
+    if args.resume:
+        print(
+            f"Resume load: {loaded_from_saved} masks from {reviewed_root}, "
+            f"{loaded_from_input} fallback masks from {args.tag_masks_dir}"
+        )
 
     if args.interactive:
         if args.only_masked:
             review_indices = [i for i, it in enumerate(items) if np.any(it.mask > 0)]
         else:
             review_indices = list(range(len(items)))
-        run_interactive_review(
-            items=items,
-            review_indices=review_indices,
-            bbox_pad=args.bbox_pad,
-            min_area=args.min_area,
-            brush_radius=args.brush_radius,
-        )
 
-    reviewed_root = args.out_dir / "reviewed_masks"
+        start_pos = 0
+        reviewed_keys: set[str] = set()
+        if args.resume:
+            progress = _load_review_progress(progress_path)
+            raw_reviewed = progress.get("reviewed", [])
+            if isinstance(raw_reviewed, list):
+                reviewed_keys = {str(k) for k in raw_reviewed}
+            last_frame = progress.get("last_frame")
+            if isinstance(last_frame, str):
+                for pos_idx, item_idx in enumerate(review_indices):
+                    if _mask_rel_key(items[item_idx]) == last_frame:
+                        start_pos = pos_idx
+                        print(f"Resuming interactive review at [{start_pos + 1}/{len(review_indices)}] {last_frame}")
+                        break
+
+        try:
+            saved_count = run_interactive_review(
+                items=items,
+                review_indices=review_indices,
+                bbox_pad=args.bbox_pad,
+                min_area=args.min_area,
+                brush_radius=args.brush_radius,
+                save_masks_dir=reviewed_root,
+                progress_path=progress_path,
+                start_pos=start_pos,
+                reviewed_keys=reviewed_keys,
+            )
+        except KeyboardInterrupt:
+            print(f"\nInterrupted — edited masks and progress were saved to {reviewed_root}")
+            return
+        print(f"Interactive review saved {saved_count} edited mask(s) to {reviewed_root}")
+
+    if args.masks_only:
+        written = 0
+        for it in items:
+            out_path = reviewed_root / it.identity / f"{it.img_path.stem}.png"
+            if it.dirty or not out_path.is_file():
+                _save_mask_atomic(out_path, it.mask)
+                it.dirty = False
+                written += 1
+        print(f"Masks-only export complete: {written} mask(s) written -> {reviewed_root}")
+        return
+
     sanitized_root = args.out_dir / "sanitized"
     body_out_root = args.out_dir / "body_masks"
     previews_dir = args.out_dir / "previews"
@@ -383,7 +722,10 @@ def main() -> None:
                 raise RuntimeError(f"Could not read image: {it.img_path}")
 
             out_name = f"{it.img_path.stem}.png"
-            cv2.imwrite(str(reviewed_root / identity / out_name), it.mask)
+            mask_out_path = reviewed_root / identity / out_name
+            if it.dirty or not mask_out_path.is_file() or (not args.interactive and not args.resume):
+                _save_mask_atomic(mask_out_path, it.mask)
+                it.dirty = False
 
             sanitized, bboxes = apply_bbox_mask(
                 image_bgr=img,
@@ -442,14 +784,22 @@ def main() -> None:
         "masked_area_ratio",
         "bboxes_json",
     ]
-    with manifest_path.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(manifest_rows)
+    fd, tmp_manifest_name = tempfile.mkstemp(prefix=".manifest_", suffix=".csv.tmp", dir=args.out_dir)
+    tmp_manifest_path = Path(tmp_manifest_name)
+    try:
+        with os.fdopen(fd, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(manifest_rows)
+        os.replace(tmp_manifest_path, manifest_path)
+    except Exception:
+        tmp_manifest_path.unlink(missing_ok=True)
+        raise
 
     print(
         f"Sanitization complete: {total_masked_frames} / {len(items)} frames had tag boxes filled "
         f"with neutral RGB (124, 116, 104) -> {sanitized_root}\n"
+        f"  masks={reviewed_root}\n"
         f"  manifest={manifest_path}\n"
         f"  previews={previews_dir}"
     )
