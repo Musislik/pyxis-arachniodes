@@ -1,6 +1,6 @@
 # Stage-2 Carapace Re-Identification: Data Augmentation, Adaptive Occlusion, and Training Plan
 
-**Related Docs:** [`proposal.md`](proposal.md) | [`reid-data-prep.md`](reid-data-prep.md) | [`detector-baseline-eval.md`](detector-baseline-eval.md) | [`detector-selection.md`](detector-selection.md)  
+**Related Docs:** [`proposal.md`](proposal.md) | [`reid-data-prep.md`](reid-data-prep.md) | [`reid-gallery-query-splits.md`](reid-gallery-query-splits.md) | [`detector-baseline-eval.md`](detector-baseline-eval.md) | [`detector-selection.md`](detector-selection.md)  
 **Target Training Hardware:** NVIDIA GTX 1060 6GB (`sm_61`, PyTorch `cu124`, `amp=False` FP32)  
 **Target Runtime:** C++ (OpenCV + ONNX Runtime), portable to Toradex Verdin i.MX95 / i.MX8M Plus NPU
 
@@ -8,10 +8,11 @@
 
 ## 1. Current Dataset Snapshot & Domain Gap
 
-After manual/SAM2 tag masking and review (`photo/re-id_work/04_sanitized/`), excluding the three unrecoverable individuals listed in `photo/zelvy.txt` (`11230413`, `11430413`, `11630413` due to extensive unmaskable shell wear/scars and severe overexposure), the working SOPTOM benchmark comprises:
+After manual/SAM2 tag masking, body-mask cleanup (`05_clean_masks_auto/`), and merging into `photo/re-id_work/06_final/` (excluding the three unrecoverable individuals `11230413`, `11430413`, `11630413` archived in `photo/re-id_excluded/`, plus 4 frames dropped without a valid body mask), the working SOPTOM benchmark comprises:
 
-* **Usable Identities:** `21` individuals of *Testudo hermanni*
-* **Total Images:** `981` deduplicated, tag-masked crops (`17`–`80` images/identity, native resolution ~`1500×1500` to `2000×2000 px`)
+* **Usable Identities:** `21` individuals of *Testudo hermanni* (`06_final/images/`)
+* **Total Images:** `977` deduplicated, tag-masked, background-cleaned crops (`17`–`80` images/identity, native resolution ~`1500×1500` to `2000×2000 px`), paired with `06_final/unmasked/`, `06_final/body_masks/`, and `06_final/tag_masks/`
+* **Target Enclosure Gallery & Background Pool (ready):** `photo/gallery/turtle_A/selected/` (`25` diverse crops of enclosure tortoise A) and `photo/re-id_work/05_bg_pool/` (`432` tortoise-free `256×256` enclosure background patches: `133` grass + `299` enclosure video).
 * **Masking Distribution Asymmetry (from `04_sanitized/manifest.csv`, 2,502 total boxes):**
   * **Per-image box count:** `min=0`, `p50=1`, `p75=4`, `p90=7`, `p95=10`, `max=23`
   * **Per-image masked area ratio (of full image):** `p50=0.40%`, `p75=0.71%`, `p90=2.09%`, `p95=7.75%`, `max=15.71%`
@@ -43,9 +44,10 @@ All synthetic occlusions, geometric transforms, photometric shifts, and backgrou
 
 ### 2.3 Outward-Only Jitter of Real Tag Masks (Monotonic Expansion)
 
-Rather than feeding static pre-baked rectangles from `04_sanitized/sanitized/` during training, the training loader reads:
-* the clean unmasked crop (`photo/re-id_work/02_dedup/cropped/<id>/<file>`), and
-* the reviewed binary tag mask (`photo/re-id_work/04_sanitized/reviewed_masks/<id>/<file>`).
+Rather than feeding static pre-baked rectangles from `06_final/images/` during training, the training loader reads directly from the unified `photo/re-id_work/06_final/` directory:
+* the clean unmasked crop (`06_final/unmasked/<id>/<file>`),
+* the clean tortoise body mask (`06_final/body_masks/<id>/<file>`), and
+* the reviewed binary tag mask (`06_final/tag_masks/<id>/<file>`).
 
 Before applying synthetic `RandomErasing`, each connected component of the real tag mask is converted to its baseline bounding box using `base_pad_px = 4` (guaranteeing complete coverage of the tag edge) and then **expanded strictly outward** by independent non-negative random margins on all four sides:
 
@@ -247,15 +249,15 @@ Current black-threshold segmentation (`max(R, G, B) > 15` in `python/data/crop_c
 
 ## 5. Stage-2 Re-ID Implementation & Evaluation Roadmap
 
-1. **Data Finalization & Enclosure Gallery (`python/data/`):**
-   * Exclude `11230413`, `11430413`, `11630413` (`photo/zelvy.txt`) and filter outlier frames (empty shadows, hands, half-frames).
-   * Generate clean `body_masks_clean/` via SAM2/YOLOE and extract a background patch pool from tortoise-free areas of `photo/enclosure/hiv00057_frames/`.
-   * Populate `photo/gallery/` with reference crops of the **2 target enclosure tortoises** (ideally spanning multiple angles and lighting states) to evaluate real-world transfer.
+1. **Data Finalization & Enclosure Gallery (`python/data/` — completed):**
+   * Archived `11230413`, `11430413`, `11630413` to `photo/re-id_excluded/` and merged cleaned body masks (`05_clean_masks_auto/`) with `04_sanitized/` into `photo/re-id_work/06_final/` (`977` images, `21` identities; 4 frames without valid masks dropped).
+   * Built the `432`-patch background randomization pool in `photo/re-id_work/05_bg_pool/` (`133` from `encloser` grass + `299` from `finetune_roi960`).
+   * Populated `photo/gallery/turtle_A/selected/` (`25` diverse crops) via `python/data/prepare_gallery.py` (target tortoise B can be added with the same script when available).
 
 2. **Evaluation Protocol & Zero-Shot Baseline (`python/reid/eval.py`):**
-   * **Primary Split (Open-Set / Identity-Disjoint):** **5-fold cross-validation across identities** (each fold trains on `16–17` identities and tests on `4–5` unseen identities), matching the real deployment requirement of identifying unseen enclosure tortoises.
-   * **Gallery vs. Query Split per Test Identity:** Because SOPTOM individuals typically span **two capture sessions under slightly different lighting conditions** (and `dedup_bursts.py` already removed near-duplicate burst frames by cosine distance), split the ordered sequence into two contiguous halves/lighting blocks (**1st half = Gallery, 2nd half = Query**, with no artificial transition gap required) rather than randomly—forcing cross-lighting generalization instead of same-session white-balance matching. Compute **Rank-1, Rank-5, mAP**, and intra- vs. inter-identity cosine-distance distributions.
-   * **Zero-Shot Baseline First:** Benchmark frozen ImageNet-pretrained `MobileNetV2` and `ResNet18` (and optionally `DINOv2-Small` as an upper reference bound) before fine-tuning to establish a clear improvement baseline.
+   * **Primary Split (Open-Set / Identity-Disjoint):** **5-fold cross-validation across identities** (each fold trains on `16–17` identities using **both** lighting sessions and tests on `4–5` unseen identities + `turtle_A` as an unseen cross-domain identity).
+   * **Gallery vs. Query Split per Test Identity ([`reid-gallery-query-splits.md`](reid-gallery-query-splits.md)):** Uses the manually verified session/lighting boundary frames per tortoise and runs **symmetric bidirectional evaluation** (`Section 1 → Section 2` and `Section 2 → Section 1`, averaged) with no artificial transition gap required. Reports **all-gallery Rank-1 / Rank-5 / mAP**, **prototype/centroid Rank-1** (1 $L_2$-normalized mean gallery vector per identity), and intra- vs. inter-identity cosine-distance separation.
+   * **Zero-Shot Baseline First:** Benchmark frozen ImageNet-pretrained `MobileNetV2` and `ResNet18` (and optionally `DINOv2-Small` as an upper reference bound) directly on `06_final/images/` + `photo/gallery/turtle_A/selected/` before fine-tuning.
 
 3. **Metric Learning Training (`configs/reid.yaml`, `python/reid/train.py`):**
    * **Backbones:** Compare `ResNet18` and `MobileNetV2` (input `224×224` letterbox, **BNNeck** + `128-D` $L_2$-normalized embedding, FP32 `amp=False` on GTX 1060 6GB).
