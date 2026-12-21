@@ -23,11 +23,11 @@
 
 | Fold | Train IDs | Val/Test IDs (Unseen SOPTOM) |
 | :---: | :---: | :--- |
-| `0` | `14` | TBD after regenerating `make_open_set_folds` on 18 ids |
-| `1` | `14` | TBD |
-| `2` | `14` | TBD |
-| `3` | `15` | TBD |
-| `4` | `15` | TBD |
+| `0` | `14` | `10330413`, `10930413`, `11030413`, `11830413` |
+| `1` | `14` | `10230413`, `11530413`, `11730413`, `12230413` |
+| `2` | `14` | `10430413`, `10530413`, `10630413`, `10830413` |
+| `3` | `15` | `11130413`, `11330413`, `11930413` |
+| `4` | `15` | `10730413`, `12130413`, `12330413` |
 
 * **Hardware & Environment:** NVIDIA GTX 1060 6GB (`sm_61`, PyTorch `2.6.0+cu124`, `amp=False` FP32). All Re-ID scripts depend only on packages already in `.venv` (`torch`, `torchvision`, `opencv-python`, `numpy`, `pyyaml`).
 
@@ -71,7 +71,39 @@ Evaluated frozen ImageNet-pretrained backbones directly on all `22` identities (
 
 ---
 
-## 3. Metric-Learning Baseline Setup (Implemented, Pending Training)
+## 3. Mask-Statistics Shortcut Audit (Completed)
+
+To verify that the network cannot exploit neutral-fill mask patterns (*Clever Hans* shortcut) instead of carapace pigmentation, [`python/reid/shortcut_audit.py`](../python/reid/shortcut_audit.py) trains standardized 5-fold image-level stratified probes (linear softmax and 2-layer MLP; all augmented passes of a source image stay in the same fold) using **only three mask statistics** inside `body_mask`: `[total_boxes, occluded_area_ratio, max_box_area_ratio]` — with zero carapace pixels.
+
+### 3.1 Summary Across Iterations
+
+| Experiment | IDs (chance) | Mode | Linear Acc | MLP Acc | Boxes | Area (`p95`) | MaxBox | `0`-box % |
+| :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Initial (`v1`, `artifacts/runs/reid_shortcut_audit/`) | `21` (`4.8%`) | `raw_static` | `56.4% ± 1.3%` | `61.3% ± 0.9%` | `2.22` | `2.06%` | — | `17.4%` |
+| Initial (`v1`) | `21` (`4.8%`) | `jitter_only` (`0.02`) | `53.3% ± 1.3%` | `56.0% ± 1.1%` | `2.01` | `3.34%` | — | `17.4%` |
+| Initial (`v1`) | `21` (`4.8%`) | `adaptive_occlusion` (`cap=0.22`, `p_clean=0.05`) | `21.1% ± 0.7%` | `29.0% ± 0.7%` | `4.42` | `8.07%` | — | `0.9%` |
+| Initial (`v1`) | `21` (`4.8%`) | `adaptive_no_clean` (`cap=0.22`, `p_clean=0.0`) | `20.4% ± 0.6%` | `27.5% ± 0.4%` | `4.65` | `8.38%` | — | `0.0%` |
+| Re-audit ablation (`cap=0.26`, `j=0.01`, matched) | `21` (`4.8%`) | `21_j0.01_matched21_cap0.26` | `18.8% ± 1.2%` | `24.2% ± 0.7%` | `5.21` | `11.79%` (`21.09%`) | — | `0.0%` |
+| Re-audit ablation (count-only gentle) | `18` (`5.6%`) | `18_j0.01_gentle_cap0.12` | `16.6% ± 0.7%` | `19.8% ± 1.4%` | `5.54` | `5.87%` (`10.35%`) | — | `0.0%` |
+| **Final (`v2`, `artifacts/runs/reid_shortcut_audit_v2/`)** | **`18` (`5.6%`)** | **`raw_static`** | **`56.2% ± 2.7%`** | **`58.5% ± 1.5%`** | **`1.92`** | **`0.93%` (`3.24%`)** | **`0.65%`** | **`18.8%`** |
+| **Final (`v2`)** | **`18` (`5.6%`)** | **`jitter_only` (`0.01`)** | **`55.0% ± 2.4%`** | **`57.2% ± 1.7%`** | **`1.86`** | **`1.41%` (`5.10%`)** | **`0.92%`** | **`18.8%`** |
+| **Final (`v2`, area-driven top-up)** | **`18` (`5.6%`)** | **`adaptive_occlusion` (`cap=0.12`, `n=4..12`, `a=0.04..0.12`)** | **`16.9% ± 0.9%`** | **`16.8% ± 0.5%`** | **`5.92`** | **`7.95%` (`11.50%`)** | **`2.69%`** | **`0.0%`** |
+
+### 3.2 Key Findings & Design Decisions Driven by the Audit
+
+1. **Outward jitter alone does not remove the shortcut:** Expanding real tag boxes without synthetic erasing barely changes probe accuracy (`58.5% → 57.2%` MLP on `18` ids; `61.3% → 56.0%` on `21` ids) because clean tortoises remain at `0` boxes and heavily masked ones grow even further apart.
+2. **Three extreme outliers forced excessive occlusion on `21` identities:** In `v1`, `18` of `21` identities collapsed into `6.1–9.0%` mean area (max `19.8%`), while `10030413_paint` (`21.2%`), `10130413_paint` (`24.5%`), and `12430413` (`20.9%`, max `31.5%`) remained cleanly separable above `20%`. Reassigning these `3` identities (`71` images, `7.3%`) to a held-out heavy-occlusion stress test (`data.exclude_identities` in `configs/reid.yaml`) cuts residual predictability further while requiring **far less** synthetic erasing (`7.95%` mean / `11.50%` `p95` vs. `11.79%` / `21.09%`).
+3. **Dropping `clean_regime_prob` (`0.05 → 0.0`)** eliminated the `0`-box signature on unmarked identities (`11030413`, `11830413`, `12130413`, `12230413`), reducing `v1` MLP accuracy from `29.0%` to `27.5%`.
+4. **Area-driven residual top-up equalized area and max-box size across all `18` identities:** Under count-only gentle erasing, `10530413` (many tiny marks) remained separable by low area (`4.04%` vs. `~6%`) and small max box (`1.30%` vs. `~2%`). After adding area-driven top-up in `dataset.py`, **every single one of the `18` identities** sits inside:
+   * mean occluded area: **`7.75% – 8.35%`** (max `11.86% – 12.01%`),
+   * mean largest box: **`2.48% – 2.81%`**,
+   * `zero_box_pct`: **`0.0%`**.
+   * Linear and MLP accuracy converged (`16.9%` vs. `16.8%`, down from `58.5%`), confirming non-linear threshold shortcuts are removed.
+5. **Source of the remaining `16.8%` (vs. `5.6%` chance):** Driven solely by `boxes_mean` on the `4` multi-dot identities (`10430413`: `7.93`, `10530413`: `8.77`, `11330413`: `7.27`, `12330413`: `7.06` vs. `5.07–6.05` on the other `14`) because synthetic top-up boxes add on top of their existing small real marks. Grad-CAM inspection after training will verify whether the CNN actually uses scute texture rather than box count.
+
+---
+
+## 4. Metric-Learning Baseline Setup (Implemented, Pending Training)
 
 Implemented in [`configs/reid.yaml`](../configs/reid.yaml) and [`python/reid/`](../python/reid/):
 
@@ -79,8 +111,8 @@ Implemented in [`configs/reid.yaml`](../configs/reid.yaml) and [`python/reid/`](
 * **Loss (`losses.py`):** Cosine Batch-Hard Triplet Margin Loss (`margin=0.3`; default) and optional Supervised Contrastive Loss (`supcon`, `temperature=0.07`).
 * **Sampling & Optimization (`train.py`):** Balanced `P × K` batch sampler (`P=8, K=4`, batch `32`, `30` steps/epoch), `AdamW` (`lr_backbone=1e-4`, `lr_head=1e-3`, `weight_decay=1e-2`), cosine LR schedule, `5`-epoch backbone freeze warmup, `80` epochs, FP32 (`amp=False`), `num_workers=0` with aspect-preserving in-memory cache (`cache_max_side=512`; tag boxes extracted at full resolution and scaled conservatively via `floor`/`ceil`).
 * **Online Augmentations (`dataset.py`):**
-  * Outward-only jitter of real tag boxes (`base_pad_px=4`, `max_expand_ratio=0.02`, `NEUTRAL_FILL_RGB`).
-  * Budget-aware adaptive `RandomErasing` across regimes A/B/C/D (`max_occ_cap=0.22`, `clean_regime_prob=0.05`).
+  * Outward-only jitter of real tag boxes (`base_pad_px=4`, `max_expand_ratio=0.01`, `NEUTRAL_FILL_RGB`).
+  * Area-driven budget-aware adaptive `RandomErasing` (`n_target=4..12`, `a_target=0.04..0.12`, `box_area=0.005..0.030`, `max_occ_cap=0.12`, no clean regime `D`; tops up residual area even when `delta_n == 0`).
   * Background randomization (`50%` enclosure patch from `05_bg_pool/`, `25%` noisy earth/neutral fill, `25%` original black).
   * Geometry: full `0–360°` rotation, mild scale/translate jitter, optional perspective (`p=0.30`). **Horizontal/vertical flips are strictly disabled.**
   * Domain bridge: downscale to `48–128 px` (`p=0.50`), Gaussian blur (`p=0.30`), JPEG quality `40–90` (`p=0.40`).
@@ -89,9 +121,9 @@ Implemented in [`configs/reid.yaml`](../configs/reid.yaml) and [`python/reid/`](
 
 ---
 
-## 4. Trained Baseline Results (To Be Filled In)
+## 5. Trained Baseline Results (To Be Filled In)
 
-### 4.1 5-Fold Open-Set CV — `MobileNetV2` + Triplet (`margin=0.3`)
+### 5.1 5-Fold Open-Set CV — `MobileNetV2` + Triplet (`margin=0.3`)
 
 Fold metrics below are measured on the unseen SOPTOM test IDs only; `turtle_A` is evaluated separately on the final selected `best.pt` checkpoints via `eval.py`.
 
@@ -104,7 +136,7 @@ Fold metrics below are measured on the unseen SOPTOM test IDs only; `turtle_A` i
 | `4` | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
 | **Mean ± Std** | — | **TBD** | **TBD** | **TBD** | **TBD** | **TBD** | **TBD** | **TBD** | **TBD** | **TBD** |
 
-### 4.2 Method & Ablation Comparison
+### 5.2 Method & Ablation Comparison
 
 | Experiment | Backbone | Loss | Aug / Masking | Rank-1 (mean ± std) | mAP (mean ± std) | Proto R1 (mean ± std) | Sep | Pair AUC | Notes |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -116,21 +148,24 @@ Fold metrics below are measured on the unseen SOPTOM test IDs only; `turtle_A` i
 | Loss comparison | `ResNet18` | `SupCon` | Full online | TBD | TBD | TBD | TBD | TBD | `--backbone resnet18 --loss supcon` |
 | Shortcut ablation | `TBD` | `TBD` | Unmasked (`02_dedup`) | TBD | TBD | TBD | TBD | TBD | Quantify *Clever Hans* gap |
 
-### 4.3 Shortcut & Sanity Checks (To Be Filled In)
+### 5.3 Shortcut & Sanity Checks
 
 | Check | Result | Notes |
 | :--- | :---: | :--- |
-| Mask-statistics probe (raw `06_final` vs. adaptive erasing) | TBD | Target: drop toward chance (`1/21 ≈ 4.8%`) |
+| Mask-statistics probe (raw `06_final` vs. area-driven adaptive erasing, `18` main ids) | `58.5% → 16.8%` MLP (`56.2% → 16.9%` Lin) | Completed (`v2`, chance `5.6%`); area equalized to `7.75–8.35%` across all `18` ids (Section 3) |
 | Grad-CAM inspection on unseen identities | TBD | Verify attention on scute patterns, not fill boxes |
 | Enclosure video smoke test (with Stage-1 `YOLOv8n`) | TBD | Temporal track-level embedding aggregation |
 
 ---
 
-## 5. Reproducible Commands
+## 6. Reproducible Commands
 
 Run from the repository root (`pyxis-arachniodes/`) with `.venv` active (or `.venv/bin/python`):
 
 ```bash
+# Mask-statistics shortcut audit (18 main identities; add --include-excluded for all 21)
+python -m python.reid.shortcut_audit --config configs/reid.yaml --passes 10 --out-dir artifacts/runs/reid_shortcut_audit_v2
+
 # Zero-shot baselines (all 22 identities: 21 SOPTOM + turtle_A)
 python -m python.reid.eval --zeroshot --backbone mobilenet_v2 --out-dir artifacts/runs/reid_zeroshot
 python -m python.reid.eval --zeroshot --backbone resnet18 --out-dir artifacts/runs/reid_zeroshot
@@ -148,9 +183,9 @@ python -m python.reid.eval --checkpoint artifacts/runs/reid_mobilenetv2_triplet_
 
 ---
 
-## 6. Next Steps
+## 7. Next Steps
 
-1. Run the 5-fold `MobileNetV2` + `Triplet` baseline and fill in Section 4.1–4.2 (plus `ResNet18` and `SupCon` comparisons).
-2. Run the mask-statistics shortcut audit and Grad-CAM check (Section 4.3) to verify scute-pattern reliance.
+1. Run the 5-fold `MobileNetV2` + `Triplet` baseline on the `18` main SOPTOM identities and fill in Sections 5.1–5.2 (plus `ResNet18` and `SupCon` comparisons).
+2. Run the Grad-CAM check (Section 5.3) to verify scute-pattern reliance rather than neutral-box count.
 3. Optional upper-bound reference: add `DINOv2-Small` zero-shot evaluation in `eval.py`.
 4. Select the best model, implement `python/reid/export.py` (static ONNX `[1, 3, 224, 224]`), build `artifacts/gallery/`, and integrate with Stage-1 `YOLOv8n` + temporal track aggregation.

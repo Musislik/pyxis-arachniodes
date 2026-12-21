@@ -41,7 +41,7 @@ Masked tag/paint regions remain filled with the uniform neutral color **`NEUTRAL
 All synthetic occlusions, geometric transforms, photometric shifts, and background swaps must run **online inside the PyTorch `Dataset`** (never pre-generated as offline disk copies):
 
 * Over `60–100` training epochs, every image is seen in `60–100` distinct occlusion and background combinations at zero storage cost and with zero risk of train/val leakage.
-* Validation and test evaluations run deterministically on `04_sanitized/` without synthetic erasing.
+* Validation and test evaluations run deterministically on `06_final/images/` without synthetic erasing.
 
 ### 2.3 Outward-Only Jitter of Real Tag Masks (Monotonic Expansion)
 
@@ -55,7 +55,7 @@ Before applying synthetic `RandomErasing`, each connected component of the real 
 $$\Delta_{\text{side}} \sim \text{Uniform}\!\left(0,\; \alpha \cdot \max(H, W)\right), \quad \text{side} \in \{\text{left}, \text{top}, \text{right}, \text{bottom}\}, \quad \Delta_{\text{side}} \ge 0$$
 
 * **Why strictly outward ($\Delta_{\text{side}} \ge 0$):** Shrinking a box even by a few pixels could expose colored paint edges or metallic tag rims, re-enabling shortcut learning.
-* **Scale-invariant parameterization:** Because native crops are `~1800–2000 px` and get resized to `224×224` (`~8×` downscale), fixed `4–12 px` jitter in native coordinates would shrink to `< 1.5 px` at network input. Using $\alpha \in [0.015, 0.025]$ corresponds to `0–45 px` in native space (`~0–5 px` at `224×224`)—large enough to break exact mask-geometry memorization without swallowing the carapace.
+* **Scale-invariant parameterization:** Because native crops are `~1800–2000 px` and get resized to `224×224` (`~8×` downscale), fixed `4–12 px` jitter in native coordinates would shrink to `< 1.5 px` at network input. Initially $\alpha \in [0.015, 0.025]$ was considered; after the shortcut audit, `max_expand_ratio = 0.01` was selected (`0–1%` of `max(H, W)`) to break exact mask-geometry memorization without leaking mask-size variance or swallowing the carapace.
 * **Safety clamp:** Expanded boxes are clipped to image bounds `[0, W] × [0, H]` and constrained so total expanded real-mask area inside `body_mask` does not exceed $A_{\max}$ (if an expansion sample exceeds a per-box growth budget, resample $\Delta$).
 
 ---
@@ -69,153 +69,137 @@ Adding a fixed number of random rectangles (e.g., `1–6` boxes) unconditionally
 * Painted tortoises (`10030413_paint`) end up with `15–20` boxes (`~10–15%` area)—still linearly separable by box count or grey pixel fraction.
 * Large-patch tortoises (`12430413`, already `10–15%` masked) risk losing `> 25–30%` of their carapace pattern.
 
-### 3.2 Target-Budget Conditioning Algorithm
+### 3.2 Target-Budget Conditioning Algorithm (Area-Driven Top-Up)
 
-Instead of adding a fixed increment on top of existing masks, every training sample draws a **target occlusion profile independent of identity**, and synthetic boxes are added only to fill the **residual deficit** up to a hard occlusion cap.
+Instead of adding a fixed increment on top of existing masks, every training sample draws an **identity-independent target count and target occluded carapace area**, and synthetic boxes are added to fill both the **count deficit** and any **residual area deficit** up to a hard occlusion cap.
 
 #### State Measurement (Relative to `body_mask`)
 Let $M_{\text{body}} \in \{0, 1\}^{H \times W}$ be the clean tortoise mask (area $S_{\text{body}} = \sum M_{\text{body}}$), and let $B_{\text{real}}$ be the list of outward-jittered real tag boxes from Section 2.3. Let $M_{\text{occ}} \in \{0, 1\}^{H \times W}$ be the union binary mask of all boxes in $B_{\text{real}}$ intersected with $M_{\text{body}}$. Measure:
 
 * Current box count: $N_0 = |B_{\text{real}}|$
 * Current carapace occlusion fraction: $A_0 = \dfrac{\sum (M_{\text{occ}} \land M_{\text{body}})}{S_{\text{body}}}$
-* Current largest single-box fraction (within carapace): $M_0 = \max_{b \in B_{\text{real}}} \dfrac{\text{area}(b \cap M_{\text{body}})}{S_{\text{body}}}$ (or `0` if $B_{\text{real}} = \emptyset$)
-* Hard occlusion ceiling: **$A_{\max} = 0.22$** (`22%` of visible tortoise area; prevents destroying biometric texture on heavily masked individuals).
+* Hard occlusion ceiling: **$A_{\max} = 0.12$** (`12%` of visible tortoise area; gentle ceiling suited to the `18` main benchmark identities after holding out the `3` heavily occluded stress-test identities).
 
-*(Note: Using $S_{\text{body}}$ instead of full $H \times W$ makes occlusion fractions invariant to letterbox padding and crop aspect ratio. Since a tortoise typically occupies `~55–65%` of its tight crop, `10%` of full image area corresponds to `~15–18%` of $S_{\text{body}}$.)*
+*(Note: Using $S_{\text{body}}$ instead of full $H \times W$ makes occlusion fractions invariant to letterbox padding and crop aspect ratio.)*
 
-#### Step 1 — Sample an Identity-Independent Target Occlusion Regime
-Draw one target regime from a fixed mixture that spans all real regimes observed in SOPTOM:
+#### Step 1 — Sample Identity-Independent Targets
+Because the `3` heavily occluded outliers (`10030413_paint`, `10130413_paint`, `12430413`) are held out for the stress-test evaluation and Regime D (clean/zero-mask) leaked identity on the `3` clean SOPTOM turtles, the active implementation in [`python/reid/dataset.py`](../python/reid/dataset.py) and [`configs/reid.yaml`](../configs/reid.yaml) uses a **single unified regime**:
 
-| Regime | Prob. | Mimics | Target Count $N_{\text{target}}$ | Target Carapace Area $A_{\text{target}}$ | Synthetic Box Area Range (of $S_{\text{body}}$) | Large-Box Requirement |
-| :--- | :---: | :--- | :---: | :---: | :---: | :--- |
-| **A: Light / Standard** | `0.45` | Most SOPTOM turtles (`1–4` tags) | `UniformInt(1, 5)` | `Uniform(0.015, 0.06)` | `0.004 – 0.030` | None |
-| **B: Multi-Patch (Paint)** | `0.30` | `10030413_paint`, `10130413_paint`, `10430413` | `UniformInt(6, 16)` | `Uniform(0.07, 0.16)` | `0.003 – 0.025` | None |
-| **C: Large-Patch (Scar)** | `0.20` | `12430413` | `UniformInt(2, 6)` | `Uniform(0.10, 0.20)` | `1` large (`0.08 – 0.16`) + small (`0.004 – 0.020`) | At least 1 box with area $\ge 0.07$ |
-| **D: Clean / Minimal** | `0.05` | Enclosure inference (`0` artificial tags) | `0` | `0.0` | — | None |
+| Parameter | Value (`configs/reid.yaml`) | Meaning |
+| :--- | :---: | :--- |
+| `max_expand_ratio` | `0.01` | Strictly outward random expansion per side (`0–1%` of `max(H, W)`) |
+| `max_occ_cap` ($A_{\max}$) | `0.12` | Hard upper bound on total occluded fraction of `body_mask` |
+| `n_target_min` / `n_target_max` | `4` / `12` | Target box count $N_{\text{target}} \sim \text{UniformInt}(4, 12)$ |
+| `a_target_min` / `a_target_max` | `0.04` / `0.12` | Target area ratio $A_{\text{goal}} \sim \text{Uniform}(0.04, \min(0.12, A_{\max}))$ |
+| `box_area_min` / `box_area_max` | `0.005` / `0.030` | Synthetic box area range (fraction of $S_{\text{body}}$) |
 
-*Note on Regime D (`p = 0.05`):* Target enclosure tortoises carry no artificial masks at inference time. Keeping a small `5%` clean-regime weight (or running an ablation with `p_D = 0.0` vs. `0.05`) tests whether exposure to zero-mask examples improves enclosure calibration without leaking identity on the 3 clean SOPTOM turtles.
+#### Step 2 — Count Deficit & Anti-Memorization Decoy
+1. Residual count: $\Delta N = \max(0,\; N_{\text{target}} - N_0)$.
+2. **Anti-memorization decoy:** If $\Delta N = 0$ (the tortoise already meets/exceeds `n_target`) and $A_0 \le A_{\max} - 0.015$, with probability $p_{\text{decoy}} = 0.25$ add `1` decoy box and ensure $A_{\text{goal}} \ge \min(A_{\max}, A_0 + 0.015)$.
 
-#### Step 2 — Compute Residual Budget & Guard Conditions
-Clamp target area to the hard cap: $A_{\text{goal}} = \min(A_{\text{target}}, A_{\max})$.
+#### Step 3 — Carapace-Aware Placement (Count Fill + Area-Driven Top-Up)
+Each placed synthetic box samples its area from `[box_area_min, box_area_max]` clamped to the remaining headroom `rem = min(a_goal, max_occ_cap) - a_curr` (stopping if `rem < 0.002`), aspect ratio $r = w/h \sim \text{LogUniform}(0.55, 1.80)$ (matching the empirical `p10–p90` range `[0.61, 1.75]`), and center uniformly from unoccluded `body_mask` pixels (`body & ~occ`). Boxes are clipped to image bounds and filled with `NEUTRAL_FILL_RGB = (124, 116, 104)`.
 
-1. **Residual count and area:**
-   $$\Delta N = \max(0,\; N_{\text{target}} - N_0), \qquad \Delta A = \max(0,\; A_{\text{goal}} - A_0)$$
-2. **Large-box guard (prevents double-occluding `12430413`):**
-   * In Regime C, a synthetic large box (`0.08–0.16` of $S_{\text{body}}$) is generated **only if** $M_0 < 0.07$ **and** $A_0 + 0.08 \le A_{\max}$. If the tortoise already has a large real mask, skip the synthetic large box and only top up with small boxes if $\Delta A > 0.01$.
-3. **Anti-memorization decoy for already-heavy tortoises:**
-   * If a tortoise already satisfies the sampled target ($\Delta N = 0$ or $\Delta A \le 0.005$, e.g., `10030413_paint` when Regime A is sampled), it still receives outward expansion jitter on its real boxes (Section 2.3). Additionally, with probability $p_{\text{decoy}} = 0.25$, if $A_0 \le A_{\max} - 0.025$, add `1` small decoy box (`0.005–0.020` of $S_{\text{body}}$) so its mask topology is never completely static across epochs.
+1. **Count-deficit fill:** Place up to $\Delta N$ boxes while `rem >= 0.002`.
+2. **Area-driven top-up:** Run up to `6` additional boxes while `rem >= 0.004`. This prevents low-area multi-dot tortoises (such as `10530413`) from meeting $N_{\text{target}}$ with tiny real marks while remaining separable by total occluded area or max box size.
 
-#### Step 3 — Carapace-Aware Placement & Termination
-For each synthetic box to be added (large box first if required by Regime C, then remaining $\Delta N$ small/medium boxes):
-1. Check current occluded carapace fraction $A_{\text{curr}}$ from the union mask $M_{\text{occ}}$. Stop immediately if $A_{\text{curr}} \ge A_{\text{goal}}$ or $A_{\text{curr}} \ge A_{\max}$.
-2. Sample target box area $a_{\text{box}}$ from the regime's range, clamped to $\min(a_{\text{box}},\; A_{\max} - A_{\text{curr}})$ (if the remaining headroom is `< 0.002`, stop).
-3. Sample aspect ratio $r = w/h \sim \text{LogUniform}(0.55, 1.80)$ (matching the empirical `p10–p90` range `[0.61, 1.75]` of real tag masks). Compute $w = \sqrt{a_{\text{box}} S_{\text{body}} \cdot r}$ and $h = \sqrt{a_{\text{box}} S_{\text{body}} / r}$.
-4. Sample box center $(c_x, c_y)$ uniformly from pixels where `M_body == 1` and `M_occ == 0` (up to `10` retries so synthetic boxes cover actual carapace texture rather than background or already-masked pixels).
-5. Clip box to image bounds, update $M_{\text{occ}}$, and fill pixels with `NEUTRAL_FILL_RGB = (124, 116, 104)`.
-
-#### Reference Pseudocode
+#### Reference Pseudocode (synced with `python/reid/dataset.py`)
 
 ```python
 def apply_adaptive_occlusion(
     img_rgb: np.ndarray,
     body_mask: np.ndarray,
-    real_tag_mask: np.ndarray,
+    real_boxes: list[tuple[int, int, int, int]],
     rng: np.random.Generator,
-    base_pad_px: int = 4,
-    max_expand_ratio: float = 0.02,
-    max_occ_cap: float = 0.22,
-    fill_rgb: tuple[int, int, int] = (124, 116, 104),
+    max_expand_ratio: float = 0.01,
+    max_occ_cap: float = 0.12,
+    n_target_min: int = 4,
+    n_target_max: int = 12,
+    a_target_min: float = 0.04,
+    a_target_max: float = 0.12,
+    box_area_min: float = 0.005,
+    box_area_max: float = 0.030,
+    fill_rgb: tuple[int, int, int] = NEUTRAL_FILL_RGB,
 ) -> np.ndarray:
     h, w = img_rgb.shape[:2]
     body = body_mask > 0
-    s_body = max(1, int(body.sum()))
+    body_ys, body_xs = np.where(body)
+    s_body = max(1, len(body_xs))
 
-    # 1. Real tag boxes with strictly outward random expansion
-    real_boxes = compute_mask_bboxes(real_tag_mask, pad_px=base_pad_px, min_area=16)
     max_extra = int(round(max_expand_ratio * max(h, w)))
     occ = np.zeros((h, w), dtype=bool)
-    max_box_frac = 0.0
     out = img_rgb.copy()
 
+    # 1. Real tag boxes expanded strictly outward.
     for x1, y1, x2, y2 in real_boxes:
         nx1 = max(0, x1 - int(rng.integers(0, max_extra + 1)))
         ny1 = max(0, y1 - int(rng.integers(0, max_extra + 1)))
         nx2 = min(w, x2 + int(rng.integers(0, max_extra + 1)))
         ny2 = min(h, y2 + int(rng.integers(0, max_extra + 1)))
         out[ny1:ny2, nx1:nx2] = fill_rgb
-        box_body_area = int(body[ny1:ny2, nx1:nx2].sum())
-        max_box_frac = max(max_box_frac, box_body_area / s_body)
         occ[ny1:ny2, nx1:nx2] = True
 
     n0 = len(real_boxes)
     a0 = float((occ & body).sum()) / s_body
 
-    # 2. Sample identity-independent target occlusion regime
-    u = rng.random()
-    need_large = False
-    if u < 0.45:  # Regime A: Light / Standard
-        n_target = int(rng.integers(1, 6))
-        a_target = float(rng.uniform(0.015, 0.06))
-        small_range = (0.004, 0.030)
-    elif u < 0.75:  # Regime B: Multi-Patch (Paint-like)
-        n_target = int(rng.integers(6, 17))
-        a_target = float(rng.uniform(0.07, 0.16))
-        small_range = (0.003, 0.025)
-    elif u < 0.95:  # Regime C: Large-Patch (Scar-like)
-        n_target = int(rng.integers(2, 7))
-        a_target = float(rng.uniform(0.10, 0.20))
-        small_range = (0.004, 0.020)
-        need_large = (max_box_frac < 0.07) and (a0 + 0.08 <= max_occ_cap)
-    else:  # Regime D: Clean / Minimal
-        return out
+    # 2. Sample identity-independent target box count and carapace area ratio.
+    n_lo = max(1, int(n_target_min))
+    n_hi = max(n_lo, int(n_target_max))
+    n_target = int(rng.integers(n_lo, n_hi + 1))
 
-    a_goal = min(a_target, max_occ_cap)
+    a_hi = min(float(a_target_max), float(max_occ_cap))
+    a_lo = min(float(a_target_min), a_hi)
+    a_goal = float(rng.uniform(a_lo, a_hi)) if a_hi > a_lo else a_hi
     delta_n = max(0, n_target - n0)
 
-    # Anti-memorization decoy if already at/above target
-    if delta_n == 0 and a0 <= max_occ_cap - 0.025 and rng.random() < 0.25:
+    if delta_n == 0 and a0 <= max_occ_cap - 0.015 and float(rng.random()) < 0.25:
         delta_n = 1
-        a_goal = min(max_occ_cap, a0 + 0.020)
+        a_goal = max(a_goal, min(max_occ_cap, a0 + 0.015))
 
-    # 3. Place synthetic boxes inside body_mask up to residual budget
-    box_specs: list[tuple[float, float]] = []
-    if need_large:
-        box_specs.append((0.08, 0.16))
-        delta_n = max(0, delta_n - 1)
-    box_specs.extend([small_range] * delta_n)
+    def _place_box(rem_frac: float) -> bool:
+        if rem_frac < 0.002 or len(body_xs) == 0:
+            return False
+        free_mask = ~occ[body_ys, body_xs]
+        if not free_mask.any():
+            return False
+        free_idx = np.flatnonzero(free_mask)
+        pick = int(free_idx[int(rng.integers(0, len(free_idx)))])
+        cx, cy = int(body_xs[pick]), int(body_ys[pick])
 
-    for lo, hi in box_specs:
-        a_curr = float((occ & body).sum()) / s_body
-        rem = min(a_goal, max_occ_cap) - a_curr
-        if rem < 0.002:
-            break
-
-        avail_ys, avail_xs = np.where(body & ~occ)
-        if len(avail_xs) == 0:
-            break
-
-        target_area = min(float(rng.uniform(lo, hi)), rem) * s_body
+        target_area = min(float(rng.uniform(box_area_min, box_area_max)), rem_frac) * s_body
         aspect = float(np.exp(rng.uniform(np.log(0.55), np.log(1.80))))
-        bw = max(4, int(round(np.sqrt(target_area * aspect))))
-        bh = max(4, int(round(np.sqrt(target_area / aspect))))
-
-        idx = int(rng.integers(0, len(avail_xs)))
-        cx, cy = int(avail_xs[idx]), int(avail_ys[idx])
+        bw = max(4, int(round(math.sqrt(target_area * aspect))))
+        bh = max(4, int(round(math.sqrt(target_area / aspect))))
         x1 = max(0, cx - bw // 2)
         y1 = max(0, cy - bh // 2)
         x2 = min(w, x1 + bw)
         y2 = min(h, y1 + bh)
-
         out[y1:y2, x1:x2] = fill_rgb
         occ[y1:y2, x1:x2] = True
+        return True
+
+    # 3a. Fill count deficit up to residual area budget.
+    for _ in range(delta_n):
+        a_curr = float((occ & body).sum()) / s_body
+        rem = min(a_goal, max_occ_cap) - a_curr
+        if not _place_box(rem):
+            break
+
+    # 3b. Area-driven top-up (up to 6 extra boxes while rem >= 0.004).
+    for _ in range(6):
+        a_curr = float((occ & body).sum()) / s_body
+        rem = min(a_goal, max_occ_cap) - a_curr
+        if rem < 0.004 or not _place_box(rem):
+            break
 
     return out
 ```
 
-#### Shortcut Audit (Verification Metric)
-Before full training, sample 10 augmented passes of the training set and fit a simple **logistic regression / random forest** predicting tortoise identity solely from `[total_boxes, occluded_area_ratio, max_box_area_ratio]`:
-* On raw `04_sanitized/` without adaptive erasing, accuracy will be far above chance (`1/21 ≈ 4.8%`).
-* After adaptive budget-aware erasing, predictability from mask statistics must drop sharply toward chance; additionally, verify the trained Re-ID model via **Grad-CAM** to confirm attention lies on scute pigmentation rather than neutral rectangles.
+#### Shortcut Audit (Verification Metric — Completed)
+Implemented in [`python/reid/shortcut_audit.py`](../python/reid/shortcut_audit.py) using 5-fold image-level stratified probes (linear + MLP) solely from `[total_boxes, occluded_area_ratio, max_box_area_ratio]`. Full results are recorded in [`reid-baseline-eval.md`](reid-baseline-eval.md) (Section 3):
+* On raw `06_final/`, predictability is **`61.3%` MLP (`21` ids) / `58.5%` MLP (`18` ids)** vs. chance `4.8% / 5.6%`.
+* After reassigning the `3` heavily occluded outliers (`10030413_paint`, `10130413_paint`, `12430413`) to a held-out stress test, dropping Regime D (`clean_regime_prob=0.0`), lowering jitter (`max_expand_ratio=0.01`), and switching `apply_adaptive_occlusion` to **area-driven residual top-up** (`max_occ_cap=0.12`, `n_target=4..12`, `a_target=0.04..0.12`), probe accuracy dropped to **`16.9%` Linear / `16.8%` MLP** with mean occluded area equalized to **`7.75–8.35%`** across all `18` identities (residual gap driven only by `boxes_mean` on 4 multi-dot tortoises).
+* After training, verify the CNN via **Grad-CAM** to confirm attention lies on scute pigmentation rather than neutral rectangles.
 
 ---
 
