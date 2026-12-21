@@ -1,19 +1,18 @@
 """Mask-statistics shortcut audit for Stage-2 tortoise Re-ID.
 
-Measures how accurately tortoise identity (21 SOPTOM classes, chance = 4.8%)
-can be predicted *solely* from neutral-fill occlusion statistics:
+Measures how accurately tortoise identity can be predicted *solely* from
+neutral-fill occlusion statistics:
   - total_boxes (connected neutral-fill components inside body_mask)
   - occluded_area_ratio (occluded area / body_mask area)
   - max_box_area_ratio (largest connected component / body_mask area)
 
-Compares four regimes using image-level stratified 5-fold CV (all augmented
-passes of a source image stay in the same fold to prevent leakage):
+Compares three modes on the main identity set (excluding any
+`data.exclude_identities` stress-test ids from configs/reid.yaml) using
+image-level stratified 5-fold CV so augmented passes of the same source image
+never leak across folds:
   1. raw_static         : exact 06_final tag_masks (no jitter, no erasing)
   2. jitter_only        : outward-only tag box expansion (no synthetic boxes)
-  3. adaptive_occlusion : full configs/reid.yaml adaptive erasing (p_clean=0.05)
-  4. adaptive_no_clean  : full adaptive erasing with clean_regime_prob=0.0
-
-Depends only on packages already in .venv (torch, numpy, opencv-python, pyyaml).
+  3. adaptive_occlusion : area-driven occlusion filling from configs/reid.yaml
 """
 
 from __future__ import annotations
@@ -111,18 +110,25 @@ def _load_cached_masks(
     return items
 
 
-def _sample_regime_dataset(
+def _sample_mode_dataset(
     items: list[tuple[int, np.ndarray, list[tuple[int, int, int, int]], np.ndarray]],
     mode: str,
     passes: int,
-    max_expand_ratio: float,
-    max_occ_cap: float,
-    clean_regime_prob: float,
+    aug_cfg: dict,
     seed: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return (X [N, 3], y [N], image_ids [N]) for the requested occlusion mode."""
     rng = np.random.default_rng(seed)
     n_passes = 1 if mode == "raw_static" else passes
+
+    max_expand_ratio = float(aug_cfg.get("max_expand_ratio", 0.01))
+    max_occ_cap = float(aug_cfg.get("max_occ_cap", 0.12))
+    n_target_min = int(aug_cfg.get("n_target_min", 4))
+    n_target_max = int(aug_cfg.get("n_target_max", 12))
+    a_target_min = float(aug_cfg.get("a_target_min", 0.04))
+    a_target_max = float(aug_cfg.get("a_target_max", 0.12))
+    box_area_min = float(aug_cfg.get("box_area_min", 0.005))
+    box_area_max = float(aug_cfg.get("box_area_max", 0.030))
 
     feats: list[tuple[float, float, float]] = []
     labels: list[int] = []
@@ -148,8 +154,7 @@ def _sample_regime_dataset(
                     nx2 = min(w, x2 + int(rng.integers(0, max_extra + 1)))
                     ny2 = min(h, y2 + int(rng.integers(0, max_extra + 1)))
                     occ[ny1:ny2, nx1:nx2] = 255
-            elif mode in ("adaptive_occlusion", "adaptive_no_clean"):
-                p_clean = clean_regime_prob if mode == "adaptive_occlusion" else 0.0
+            elif mode == "adaptive_occlusion":
                 out = apply_adaptive_occlusion(
                     img_rgb=blank,
                     body_mask=body_mask,
@@ -157,7 +162,12 @@ def _sample_regime_dataset(
                     rng=rng,
                     max_expand_ratio=max_expand_ratio,
                     max_occ_cap=max_occ_cap,
-                    clean_regime_prob=p_clean,
+                    n_target_min=n_target_min,
+                    n_target_max=n_target_max,
+                    a_target_min=a_target_min,
+                    a_target_max=a_target_max,
+                    box_area_min=box_area_min,
+                    box_area_max=box_area_max,
                     fill_rgb=(255, 255, 255),
                 )
                 occ = out[:, :, 0]
@@ -219,7 +229,6 @@ def _fit_eval_probe(
     if kind == "linear":
         model: nn.Module = nn.Linear(in_dim, num_classes)
         opt = torch.optim.AdamW(model.parameters(), lr=0.05, weight_decay=1e-2)
-        epochs = 250
     elif kind == "mlp":
         model = nn.Sequential(
             nn.Linear(in_dim, 64),
@@ -229,13 +238,12 @@ def _fit_eval_probe(
             nn.Linear(64, num_classes),
         )
         opt = torch.optim.AdamW(model.parameters(), lr=0.02, weight_decay=1e-3)
-        epochs = 250
     else:
         raise ValueError(f"Unknown probe kind: {kind}")
 
     criterion = nn.CrossEntropyLoss()
     model.train()
-    for _ in range(epochs):
+    for _ in range(250):
         opt.zero_grad(set_to_none=True)
         loss = criterion(model(xt), yt)
         loss.backward()
@@ -244,8 +252,7 @@ def _fit_eval_probe(
     model.eval()
     with torch.no_grad():
         preds = model(xv).argmax(dim=1)
-        acc = float((preds == yv).float().mean().item())
-    return acc
+        return float((preds == yv).float().mean().item())
 
 
 def _summarize_per_identity(
@@ -280,6 +287,11 @@ def main() -> None:
     parser.add_argument("--num-folds", type=int, default=5)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
+        "--include-excluded",
+        action="store_true",
+        help="Include data.exclude_identities (audit all 21 SOPTOM ids).",
+    )
+    parser.add_argument(
         "--out-dir",
         type=Path,
         default=REPO_ROOT / "artifacts/runs/reid_shortcut_audit",
@@ -291,6 +303,11 @@ def main() -> None:
     aug_cfg = cfg["augmentation"]
 
     soptom = load_soptom_records(REPO_ROOT / data_cfg["final_dir"])
+    exclude_ids = set() if args.include_excluded else set(data_cfg.get("exclude_identities", []) or [])
+    excluded_found = sorted(i for i in exclude_ids if i in soptom)
+    if excluded_found:
+        soptom = {k: v for k, v in soptom.items() if k not in exclude_ids}
+
     identities = sorted(soptom.keys())
     num_classes = len(identities)
     chance = 1.0 / num_classes
@@ -310,43 +327,48 @@ def main() -> None:
         seed=args.seed,
     )
 
-    modes = ["raw_static", "jitter_only", "adaptive_occlusion", "adaptive_no_clean"]
-    max_expand_ratio = float(aug_cfg.get("max_expand_ratio", 0.02))
-    max_occ_cap = float(aug_cfg.get("max_occ_cap", 0.22))
-    clean_prob = float(aug_cfg.get("clean_regime_prob", 0.05))
-
+    modes = ["raw_static", "jitter_only", "adaptive_occlusion"]
     args.out_dir.mkdir(parents=True, exist_ok=True)
     report: dict[str, object] = {
         "num_identities": num_classes,
+        "excluded_identities": excluded_found,
         "num_images": len(items),
         "passes": args.passes,
         "num_folds": args.num_folds,
         "chance_acc": chance,
         "params": {
-            "base_pad_px": int(aug_cfg.get("base_pad_px", 4)),
-            "max_expand_ratio": max_expand_ratio,
-            "max_occ_cap": max_occ_cap,
-            "clean_regime_prob": clean_prob,
-            "cache_max_side": int(data_cfg.get("cache_max_side", 512)),
+            k: aug_cfg.get(k)
+            for k in (
+                "base_pad_px",
+                "max_expand_ratio",
+                "max_occ_cap",
+                "n_target_min",
+                "n_target_max",
+                "a_target_min",
+                "a_target_max",
+                "box_area_min",
+                "box_area_max",
+            )
         },
         "modes": {},
     }
 
     print(
         f"Shortcut audit on {len(items)} images / {num_classes} identities "
-        f"(random chance = {chance*100:.1f}%, passes={args.passes})"
+        f"(excluded: {excluded_found}, chance = {chance*100:.1f}%, passes={args.passes})"
     )
-    print(f"{'Mode':<20} | {'N':>5} | {'Linear Acc':>14} | {'MLP Acc':>14} | {'Boxes mean':>10} | {'Area mean':>9} | {'Zero %':>6}")
-    print("-" * 92)
+    print(
+        f"{'Mode':<20} | {'N':>5} | {'Linear Acc':>14} | {'MLP Acc':>14} | "
+        f"{'Boxes':>5} | {'Area (p95)':>14} | {'MaxBox':>6} | {'Zero %':>6}"
+    )
+    print("-" * 106)
 
     for m_idx, mode in enumerate(modes):
-        x, y, img_ids = _sample_regime_dataset(
+        x, y, img_ids = _sample_mode_dataset(
             items=items,
             mode=mode,
             passes=args.passes,
-            max_expand_ratio=max_expand_ratio,
-            max_occ_cap=max_occ_cap,
-            clean_regime_prob=clean_prob,
+            aug_cfg=aug_cfg,
             seed=args.seed + m_idx * 1009,
         )
         sample_folds = img_fold[img_ids]
@@ -357,14 +379,10 @@ def main() -> None:
             val_m = sample_folds == f
             trn_m = ~val_m
             lin_accs.append(
-                _fit_eval_probe(
-                    x[trn_m], y[trn_m], x[val_m], y[val_m], num_classes, "linear", args.seed + f
-                )
+                _fit_eval_probe(x[trn_m], y[trn_m], x[val_m], y[val_m], num_classes, "linear", args.seed + f)
             )
             mlp_accs.append(
-                _fit_eval_probe(
-                    x[trn_m], y[trn_m], x[val_m], y[val_m], num_classes, "mlp", args.seed + f
-                )
+                _fit_eval_probe(x[trn_m], y[trn_m], x[val_m], y[val_m], num_classes, "mlp", args.seed + f)
             )
 
         per_id = _summarize_per_identity(x, y, identities)
@@ -376,13 +394,18 @@ def main() -> None:
 
         lin_mean, lin_std = float(np.mean(lin_accs)), float(np.std(lin_accs))
         mlp_mean, mlp_std = float(np.mean(mlp_accs)), float(np.std(mlp_accs))
+        area_mean = float(x[:, 1].mean() * 100.0)
+        area_p95 = float(np.percentile(x[:, 1] * 100.0, 95))
+        maxbox_mean = float(x[:, 2].mean() * 100.0)
         zero_pct = float((x[:, 0] == 0).mean() * 100.0)
+
         print(
             f"{mode:<20} | {len(y):>5} | "
             f"{lin_mean*100:5.1f}% ± {lin_std*100:4.1f}% | "
             f"{mlp_mean*100:5.1f}% ± {mlp_std*100:4.1f}% | "
-            f"{float(x[:, 0].mean()):>10.2f} | "
-            f"{float(x[:, 1].mean()*100):>8.2f}% | "
+            f"{float(x[:, 0].mean()):>5.2f} | "
+            f"{area_mean:5.2f}% ({area_p95:5.2f}%) | "
+            f"{maxbox_mean:5.2f}% | "
             f"{zero_pct:>5.1f}%"
         )
 
@@ -393,8 +416,9 @@ def main() -> None:
             "mlp_acc_mean": mlp_mean,
             "mlp_acc_std": mlp_std,
             "boxes_mean": float(x[:, 0].mean()),
-            "area_mean_pct": float(x[:, 1].mean() * 100.0),
-            "maxbox_mean_pct": float(x[:, 2].mean() * 100.0),
+            "area_mean_pct": area_mean,
+            "area_p95_pct": area_p95,
+            "maxbox_mean_pct": maxbox_mean,
             "zero_box_pct": zero_pct,
             "per_identity": per_id,
         }

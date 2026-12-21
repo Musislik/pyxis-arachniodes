@@ -321,13 +321,21 @@ def main() -> None:
     splits_doc = REPO_ROOT / data_cfg["splits_doc"]
 
     soptom = load_soptom_records(final_dir)
+    exclude_ids = set(data_cfg.get("exclude_identities", []) or [])
+    excluded_found = sorted(i for i in exclude_ids if i in soptom)
+    if excluded_found:
+        soptom = {k: v for k, v in soptom.items() if k not in exclude_ids}
     split_rules = parse_session_splits_md(splits_doc)
     bg_pool = (
         load_background_pool(bg_pool_dir)
         if bool(cfg.get("augmentation", {}).get("bg_randomization", True))
         else []
     )
-    print(f"Loaded {len(soptom)} SOPTOM identities, {len(bg_pool)} bg patches (enclosure gallery held out for final eval.py).")
+    print(
+        f"Loaded {len(soptom)} main SOPTOM identities "
+        f"(excluded stress-test ids: {excluded_found}), "
+        f"{len(bg_pool)} bg patches (enclosure gallery held out for final eval.py)."
+    )
 
     folds = make_open_set_folds(
         identities=list(soptom.keys()),

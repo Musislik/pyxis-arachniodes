@@ -7,6 +7,11 @@ data:
   gallery_identity: turtle_A
   bg_pool_dir: photo/re-id_work/05_bg_pool
   splits_doc: docs/reid-gallery-query-splits.md
+  # Reassigned to separate heavy-occlusion stress test (eval.py only)
+  exclude_identities:
+    - 10030413_paint
+    - 10130413_paint
+    - 12430413
   img_size: 224
   letterbox_fill_rgb: [124, 116, 104]  # Close to ImageNet mean (≈ 0 after normalization)
   cache_max_side: 512                  # Pre-resize images in RAM for fast training (0 disables)
@@ -42,12 +47,17 @@ train:
   run_name: reid_mobilenetv2_triplet_baseline
 
 augmentation:
-  # Outward-only real tag mask expansion + budget-aware adaptive RandomErasing
+  # Outward-only real tag mask expansion + area-driven budget-aware RandomErasing
   adaptive_occlusion: true
   base_pad_px: 4
   max_expand_ratio: 0.01
-  max_occ_cap: 0.22
-  clean_regime_prob: 0.0
+  max_occ_cap: 0.12
+  n_target_min: 4
+  n_target_max: 12
+  a_target_min: 0.04
+  a_target_max: 0.12
+  box_area_min: 0.005
+  box_area_max: 0.030
   # Online background randomization from enclosure pool
   bg_randomization: true
   bg_pool_prob: 0.50

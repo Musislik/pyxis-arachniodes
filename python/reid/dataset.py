@@ -134,22 +134,29 @@ def apply_adaptive_occlusion(
     real_boxes: list[tuple[int, int, int, int]],
     rng: np.random.Generator,
     max_expand_ratio: float = 0.01,
-    max_occ_cap: float = 0.22,
-    clean_regime_prob: float = 0.0,
+    max_occ_cap: float = 0.12,
+    n_target_min: int = 4,
+    n_target_max: int = 12,
+    a_target_min: float = 0.04,
+    a_target_max: float = 0.12,
+    box_area_min: float = 0.005,
+    box_area_max: float = 0.030,
     fill_rgb: tuple[int, int, int] = NEUTRAL_FILL_RGB,
 ) -> np.ndarray:
-    """Apply outward-only real tag jitter + budget-aware target-regime RandomErasing.
+    """Apply outward-only real tag jitter + area-driven budget-aware RandomErasing.
 
-    Follows docs/reid-training-plan.md Section 3.2 so occlusion count and area
-    distributions stay independent of identity while never shrinking real tag boxes.
+    Samples an identity-independent target count and occluded carapace area ratio,
+    expands real tag boxes strictly outward, and fills both count *and* residual
+    area deficits up to max_occ_cap (preventing low-area multi-dot tortoises such
+    as 10530413 from remaining separable by total area or max box size).
     """
     h, w = img_rgb.shape[:2]
     body = body_mask > 0
-    s_body = max(1, int(body.sum()))
+    body_ys, body_xs = np.where(body)
+    s_body = max(1, len(body_xs))
 
     max_extra = int(round(max_expand_ratio * max(h, w)))
     occ = np.zeros((h, w), dtype=bool)
-    max_box_frac = 0.0
     out = img_rgb.copy()
 
     # 1. Real tag boxes expanded strictly outward.
@@ -159,80 +166,65 @@ def apply_adaptive_occlusion(
         nx2 = min(w, x2 + int(rng.integers(0, max_extra + 1)))
         ny2 = min(h, y2 + int(rng.integers(0, max_extra + 1)))
         out[ny1:ny2, nx1:nx2] = fill_rgb
-        box_body_area = int(body[ny1:ny2, nx1:nx2].sum())
-        max_box_frac = max(max_box_frac, box_body_area / s_body)
         occ[ny1:ny2, nx1:nx2] = True
 
     n0 = len(real_boxes)
     a0 = float((occ & body).sum()) / s_body
 
-    # 2. Sample identity-independent target occlusion regime (renormalizing A/B/C with clean_regime_prob).
-    p_d = float(np.clip(clean_regime_prob, 0.0, 0.5))
-    rem_p = 1.0 - p_d
-    # Relative weights from plan: A=0.45, B=0.30, C=0.20 (sum 0.95).
-    p_a = rem_p * (0.45 / 0.95)
-    p_b = rem_p * (0.30 / 0.95)
-    p_c = rem_p * (0.20 / 0.95)
+    # 2. Sample identity-independent target box count and carapace area ratio.
+    n_lo = max(1, int(n_target_min))
+    n_hi = max(n_lo, int(n_target_max))
+    n_target = int(rng.integers(n_lo, n_hi + 1))
 
-    u = float(rng.random())
-    need_large = False
-    if u < p_a:  # Regime A: Light / Standard
-        n_target = int(rng.integers(1, 6))
-        a_target = float(rng.uniform(0.015, 0.06))
-        small_range = (0.004, 0.030)
-    elif u < p_a + p_b:  # Regime B: Multi-Patch (Paint-like)
-        n_target = int(rng.integers(6, 17))
-        a_target = float(rng.uniform(0.07, 0.16))
-        small_range = (0.003, 0.025)
-    elif u < p_a + p_b + p_c:  # Regime C: Large-Patch (Scar-like)
-        n_target = int(rng.integers(2, 7))
-        a_target = float(rng.uniform(0.10, 0.20))
-        small_range = (0.004, 0.020)
-        need_large = (max_box_frac < 0.07) and (a0 + 0.08 <= max_occ_cap)
-    else:  # Regime D: Clean / Minimal
-        return out
-
-    a_goal = min(a_target, max_occ_cap)
+    a_hi = min(float(a_target_max), float(max_occ_cap))
+    a_lo = min(float(a_target_min), a_hi)
+    a_goal = float(rng.uniform(a_lo, a_hi)) if a_hi > a_lo else a_hi
     delta_n = max(0, n_target - n0)
 
-    # Anti-memorization decoy for already-heavy tortoises.
-    if delta_n == 0 and a0 <= max_occ_cap - 0.025 and float(rng.random()) < 0.25:
+    # Anti-memorization decoy when real count already meets/exceeds target and headroom exists.
+    if delta_n == 0 and a0 <= max_occ_cap - 0.015 and float(rng.random()) < 0.25:
         delta_n = 1
-        a_goal = min(max_occ_cap, a0 + 0.020)
+        a_goal = max(a_goal, min(max_occ_cap, a0 + 0.015))
 
-    # 3. Place synthetic boxes inside body_mask up to residual budget.
-    box_specs: list[tuple[float, float]] = []
-    if need_large:
-        box_specs.append((0.08, 0.16))
-        delta_n = max(0, delta_n - 1)
-    box_specs.extend([small_range] * delta_n)
+    def _place_box(rem_frac: float) -> bool:
+        if rem_frac < 0.002 or len(body_xs) == 0:
+            return False
+        free_mask = ~occ[body_ys, body_xs]
+        if not free_mask.any():
+            return False
+        free_idx = np.flatnonzero(free_mask)
+        pick = int(free_idx[int(rng.integers(0, len(free_idx)))])
+        cx, cy = int(body_xs[pick]), int(body_ys[pick])
 
-    avail_ys: np.ndarray | None = None
-    avail_xs: np.ndarray | None = None
-    for lo, hi in box_specs:
-        a_curr = float((occ & body).sum()) / s_body
-        rem = min(a_goal, max_occ_cap) - a_curr
-        if rem < 0.002:
-            break
-
-        avail_ys, avail_xs = np.where(body & ~occ)
-        if len(avail_xs) == 0:
-            break
-
-        target_area = min(float(rng.uniform(lo, hi)), rem) * s_body
+        target_area = min(float(rng.uniform(box_area_min, box_area_max)), rem_frac) * s_body
         aspect = float(np.exp(rng.uniform(np.log(0.55), np.log(1.80))))
         bw = max(4, int(round(math.sqrt(target_area * aspect))))
         bh = max(4, int(round(math.sqrt(target_area / aspect))))
-
-        idx = int(rng.integers(0, len(avail_xs)))
-        cx, cy = int(avail_xs[idx]), int(avail_ys[idx])
         x1 = max(0, cx - bw // 2)
         y1 = max(0, cy - bh // 2)
         x2 = min(w, x1 + bw)
         y2 = min(h, y1 + bh)
-
         out[y1:y2, x1:x2] = fill_rgb
         occ[y1:y2, x1:x2] = True
+        return True
+
+    # 3a. Fill count deficit up to residual area budget.
+    for _ in range(delta_n):
+        a_curr = float((occ & body).sum()) / s_body
+        rem = min(a_goal, max_occ_cap) - a_curr
+        if not _place_box(rem):
+            break
+
+    # 3b. Area-driven top-up: if real dots met n_target but left a substantial area deficit
+    # (e.g., 10530413 with many tiny marks), keep adding boxes until area approaches a_goal.
+    max_area_topup_boxes = 6
+    for _ in range(max_area_topup_boxes):
+        a_curr = float((occ & body).sum()) / s_body
+        rem = min(a_goal, max_occ_cap) - a_curr
+        if rem < 0.004:
+            break
+        if not _place_box(rem):
+            break
 
     return out
 
@@ -529,8 +521,13 @@ class TortoiseTrainDataset(Dataset[tuple[torch.Tensor, int]]):
                 real_boxes=item.real_boxes,
                 rng=rng,
                 max_expand_ratio=float(self.aug_cfg.get("max_expand_ratio", 0.01)),
-                max_occ_cap=float(self.aug_cfg.get("max_occ_cap", 0.22)),
-                clean_regime_prob=float(self.aug_cfg.get("clean_regime_prob", 0.0)),
+                max_occ_cap=float(self.aug_cfg.get("max_occ_cap", 0.12)),
+                n_target_min=int(self.aug_cfg.get("n_target_min", 4)),
+                n_target_max=int(self.aug_cfg.get("n_target_max", 12)),
+                a_target_min=float(self.aug_cfg.get("a_target_min", 0.04)),
+                a_target_max=float(self.aug_cfg.get("a_target_max", 0.12)),
+                box_area_min=float(self.aug_cfg.get("box_area_min", 0.005)),
+                box_area_max=float(self.aug_cfg.get("box_area_max", 0.030)),
                 fill_rgb=self.fill_rgb,
             )
 
