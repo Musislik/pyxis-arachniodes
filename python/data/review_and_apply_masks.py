@@ -126,20 +126,6 @@ def _load_mask_from_dir(
     return None
 
 
-def _load_tag_mask(
-    tag_masks_dir: Path | None,
-    identity: str,
-    img_path: Path,
-    height: int,
-    width: int,
-) -> np.ndarray:
-    """Load matching binary tag mask or return an all-zero mask if missing."""
-    loaded = _load_mask_from_dir(tag_masks_dir, identity, img_path, height=height, width=width)
-    if loaded is not None:
-        return loaded
-    return np.zeros((height, width), dtype=np.uint8)
-
-
 def _render_pair_canvas(
     img_bgr: np.ndarray,
     mask: np.ndarray,

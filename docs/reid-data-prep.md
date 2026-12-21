@@ -33,6 +33,8 @@ Skripty jsou navržené modulárně tak, aby šlo vyzkoušet oba způsoby maskov
   ```
   SAM2 potřebuje malé kroky mezi snímky, aby neztratil stopu značky; běží proto na husté (příp. mírně proředěné) sekvenci a deduplikace následně přenese k vybraným snímkům už hotové masky.
 
+> **Stav volby postupu:** Pro finální dataset (`photo/re-id_work/06_final/`) byl zvolen a použit **Postup 2** (`mask_tags_sam2.py` → `dedup_bursts.py` → `review_and_apply_masks.py`). **Postup 1** (`mask_tags_auto.py`, HSV + `yoloe-11l-seg.pt`) je v repozitáři záměrně ponechán jako alternativní automatická pipeline; váhy `sam2.1_t.pt` a `yoloe-11l-seg.pt` jsou uloženy přímo v `python/data/`.
+
 ---
 
 ## 3. Specifikace 5 pomocných skriptů (`python/data/`)
@@ -126,7 +128,12 @@ photo/re-id_work/
 ├── 00_inspect/          # summary.csv, contact_sheet.jpg
 ├── 01_cropped/          # cropped/<id>/, body_masks/<id>/, previews/
 ├── 02_dedup/            # manifest.csv, vybrané snímky, mřížky
-├── 03_masks_auto/       # HSV + YOLOE masky a kontrolní překryvy
-├── 03_masks_sam2/       # SAM2 masky a kontrolní překryvy
-└── 04_sanitized/        # Finální zkontrolované a zamaskované výřezy pro trénink
+├── 03_masks_auto/       # (Postup 1, alternativa) HSV + YOLOE masky a kontrolní překryvy
+├── 03_masks_sam2/       # (Postup 2, použito) SAM2 masky a kontrolní překryvy
+├── 04_sanitized/        # Zkontrolované a zamaskované výřezy z review_and_apply_masks.py
+├── 05_clean_masks_auto/ # Vyčištěné masky těla (clean_body_masks_auto.py; editace přes edit_body_masks.py)
+├── 05_bg_pool/          # Výřezy pozadí výběhu (prepare_gallery.py)
+└── 06_final/            # Soběstačný finální dataset (apply_clean_body_masks.py): images/, unmasked/, body_masks/, tag_masks/, manifest.csv
 ```
+
+> **Poznámka k čištění masek těla a finálnímu složení:** Po kroku `04_sanitized/` navazují skripty pro dočištění masek těla (`clean_body_masks.py` jako první varianta s YOLOv8n + SAM2.1, nahrazený `clean_body_masks_auto.py`, a ruční editor `edit_body_masks.py` s výchozí cestou na `05_clean_masks_auto/`), příprava galerie a pozadí (`prepare_gallery.py` → `photo/gallery/turtle_A/` a `05_bg_pool/`) a finální sloučení do soběstačné složky `06_final/` (`apply_clean_body_masks.py`). Po vytvoření `06_final/` lze objemné mezisložky (`01_cropped/`, `02_dedup/`, `04_sanitized/`) smazat.

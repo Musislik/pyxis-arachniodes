@@ -17,9 +17,9 @@ import numpy as np
 cv2.setNumThreads(0)
 
 try:
-    from _reid_utils import REPO_ROOT, natural_sort_key
+    from _reid_utils import REPO_ROOT, natural_sort_key, resolve_model_ref
 except ImportError:
-    from python.data._reid_utils import REPO_ROOT, natural_sort_key
+    from python.data._reid_utils import REPO_ROOT, natural_sort_key, resolve_model_ref
 
 
 @dataclass
@@ -34,16 +34,6 @@ class FrameRecord:
     @property
     def key(self) -> str:
         return f"{self.identity}/{Path(self.filename).stem}.png"
-
-
-def _resolve_model_ref(model_arg: str) -> str:
-    candidate = Path(model_arg)
-    if candidate.is_file():
-        return str(candidate)
-    repo_candidate = REPO_ROOT / model_arg
-    if repo_candidate.is_file():
-        return str(repo_candidate)
-    return model_arg
 
 
 def _save_png_atomic(path: Path, arr: np.ndarray) -> None:
@@ -347,12 +337,12 @@ def main() -> None:
     parser.add_argument(
         "--auto-masks-dir",
         type=Path,
-        default=REPO_ROOT / "photo" / "re-id_work" / "05_clean_masks" / "body_masks",
+        default=REPO_ROOT / "photo" / "re-id_work" / "05_clean_masks_auto" / "body_masks",
     )
     parser.add_argument(
         "--out-dir",
         type=Path,
-        default=REPO_ROOT / "photo" / "re-id_work" / "05_clean_masks" / "edited_masks",
+        default=REPO_ROOT / "photo" / "re-id_work" / "05_clean_masks_auto" / "edited_masks",
     )
     parser.add_argument(
         "--start-mode",
@@ -394,7 +384,7 @@ def main() -> None:
     sam_helper: InteractiveSAM2Helper | None = None
     if args.sam:
         print(f"Loading SAM2 helper ({args.sam_model})...")
-        sam_helper = InteractiveSAM2Helper(_resolve_model_ref(args.sam_model), max_side=args.sam_max_side)
+        sam_helper = InteractiveSAM2Helper(resolve_model_ref(args.sam_model), max_side=args.sam_max_side)
         print("SAM2 ready.")
 
     idx = 0

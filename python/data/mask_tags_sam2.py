@@ -23,6 +23,7 @@ try:
         overlay_mask_bgr,
         rasterize_ultralytics_result_mask,
         render_contact_sheet,
+        resolve_model_ref,
         select_evenly_spaced,
     )
 except ImportError:
@@ -32,22 +33,9 @@ except ImportError:
         overlay_mask_bgr,
         rasterize_ultralytics_result_mask,
         render_contact_sheet,
+        resolve_model_ref,
         select_evenly_spaced,
     )
-
-
-def _resolve_model_ref(model_ref: str) -> str:
-    """Resolve model path against repo root or artifacts/models before Ultralytics lookup."""
-    candidate = Path(model_ref)
-    if candidate.is_file():
-        return str(candidate)
-    repo_candidate = REPO_ROOT / model_ref
-    if repo_candidate.is_file():
-        return str(repo_candidate)
-    artifacts_candidate = REPO_ROOT / "artifacts" / "models" / candidate.name
-    if artifacts_candidate.is_file():
-        return str(artifacts_candidate)
-    return model_ref
 
 
 TAG_GROUP_COLORS: tuple[tuple[int, int, int], ...] = (
@@ -487,7 +475,7 @@ def main() -> None:
 
     resume_enabled = (not args.ids) if args.resume is None else bool(args.resume)
 
-    model_ref = _resolve_model_ref(args.model)
+    model_ref = resolve_model_ref(args.model)
     body_masks_dir = args.body_masks_dir
     if body_masks_dir is None:
         candidate_body_dir = args.cropped_dir.parent / "body_masks"

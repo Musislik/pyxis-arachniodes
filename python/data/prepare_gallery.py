@@ -19,6 +19,7 @@ try:
         REPO_ROOT,
         natural_sort_key,
         render_contact_sheet,
+        resolve_model_ref,
     )
 except ImportError:
     from python.data._reid_utils import (
@@ -26,18 +27,8 @@ except ImportError:
         REPO_ROOT,
         natural_sort_key,
         render_contact_sheet,
+        resolve_model_ref,
     )
-
-
-def _resolve_model_ref(model_arg: str) -> str:
-    """Resolve model checkpoint path relative to REPO_ROOT if present."""
-    candidate = Path(model_arg)
-    if candidate.is_file():
-        return str(candidate)
-    repo_candidate = REPO_ROOT / model_arg
-    if repo_candidate.is_file():
-        return str(repo_candidate)
-    return model_arg
 
 
 def _clear_dir(directory: Path) -> None:
@@ -357,8 +348,8 @@ def main() -> None:
 
     from ultralytics import SAM, YOLO
 
-    yolo_model = YOLO(_resolve_model_ref(args.yolo_model))
-    sam_model = SAM(_resolve_model_ref(args.sam_model))
+    yolo_model = YOLO(resolve_model_ref(args.yolo_model))
+    sam_model = SAM(resolve_model_ref(args.sam_model))
 
     id_root = args.gallery_root / args.identity
     cropped_dir = id_root / "cropped"

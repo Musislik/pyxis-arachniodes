@@ -2,6 +2,7 @@ photo
 
 docs/source/
 docs/proposal.pdf
+docs/proposal.html
 
 .venv/
 .venv-label-studio/

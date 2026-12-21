@@ -18,6 +18,7 @@ try:
         discover_identities,
         overlay_mask_bgr,
         render_contact_sheet,
+        resolve_model_ref,
     )
 except ImportError:
     from python.data._reid_utils import (
@@ -25,21 +26,8 @@ except ImportError:
         discover_identities,
         overlay_mask_bgr,
         render_contact_sheet,
+        resolve_model_ref,
     )
-
-
-def _resolve_model_ref(model_ref: str) -> str:
-    """Resolve model path against repo root or artifacts/models before Ultralytics lookup."""
-    candidate = Path(model_ref)
-    if candidate.is_file():
-        return str(candidate)
-    repo_candidate = REPO_ROOT / model_ref
-    if repo_candidate.is_file():
-        return str(repo_candidate)
-    artifacts_candidate = REPO_ROOT / "artifacts" / "models" / candidate.name
-    if artifacts_candidate.is_file():
-        return str(artifacts_candidate)
-    return model_ref
 
 
 def _filter_components_by_area(mask: np.ndarray, min_area: float, max_area: float) -> np.ndarray:
@@ -426,7 +414,7 @@ def main() -> None:
     if args.yoloe:
         from ultralytics import YOLOE
 
-        model_ref = _resolve_model_ref(args.yoloe_model)
+        model_ref = resolve_model_ref(args.yoloe_model)
         yoloe_model = YOLOE(model_ref)
         yoloe_model.set_classes(args.prompts, yoloe_model.get_text_pe(args.prompts))
 

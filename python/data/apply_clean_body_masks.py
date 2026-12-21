@@ -6,19 +6,15 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 import csv
 import os
-import re
 import shutil
 from pathlib import Path
 
 from PIL import Image
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
-_DIGIT_RE = re.compile(r"(\d+)")
-
-
-def _natural_sort_key(text: str) -> list[int | str]:
-    return [int(p) if p.isdigit() else p.lower() for p in _DIGIT_RE.split(text) if p]
+try:
+    from _reid_utils import IMAGE_EXTS, REPO_ROOT, natural_sort_key
+except ImportError:
+    from python.data._reid_utils import IMAGE_EXTS, REPO_ROOT, natural_sort_key
 
 
 def _clear_dir(directory: Path) -> None:
@@ -129,14 +125,14 @@ def main() -> None:
 
     identities = sorted(
         (d.name for d in args.sanitized_dir.iterdir() if d.is_dir() and not d.name.startswith(".")),
-        key=_natural_sort_key,
+        key=natural_sort_key,
     )
 
     for ident in identities:
         id_dir = args.sanitized_dir / ident
         img_files = sorted(
             (p for p in id_dir.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS),
-            key=lambda p: _natural_sort_key(p.name),
+            key=lambda p: natural_sort_key(p.name),
         )
         for img_path in img_files:
             stem = img_path.stem

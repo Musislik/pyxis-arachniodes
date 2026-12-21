@@ -23,6 +23,23 @@ _DIGIT_RE = re.compile(r"(\d+)")
 T = TypeVar("T")
 
 
+def resolve_model_ref(model_ref: str) -> str:
+    """Resolve model checkpoint path from cwd, python/data, repo root, or artifacts/models."""
+    candidate = Path(model_ref)
+    if candidate.is_file():
+        return str(candidate)
+    script_dir_candidate = Path(__file__).resolve().parent / candidate.name
+    if script_dir_candidate.is_file():
+        return str(script_dir_candidate)
+    repo_candidate = REPO_ROOT / model_ref
+    if repo_candidate.is_file():
+        return str(repo_candidate)
+    artifacts_candidate = REPO_ROOT / "artifacts" / "models" / candidate.name
+    if artifacts_candidate.is_file():
+        return str(artifacts_candidate)
+    return model_ref
+
+
 def natural_sort_key(path: Path | str) -> list[int | str]:
     """Return a natural sort key splitting on digit runs (e.g., img_2 < img_10)."""
     text = path.as_posix().lower() if isinstance(path, Path) else str(path).lower()

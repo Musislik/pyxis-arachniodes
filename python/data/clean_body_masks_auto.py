@@ -24,12 +24,14 @@ try:
         REPO_ROOT,
         natural_sort_key,
         render_contact_sheet,
+        resolve_model_ref,
     )
 except ImportError:
     from python.data._reid_utils import (
         REPO_ROOT,
         natural_sort_key,
         render_contact_sheet,
+        resolve_model_ref,
     )
 
 
@@ -57,16 +59,6 @@ class AutoMaskParams:
     stick_min_protrusion_px: float = 16.0
     straw_erode_radius: int = 6
     straw_min_protrusion_px: float = 42.0
-
-
-def _resolve_model_ref(model_arg: str) -> str:
-    candidate = Path(model_arg)
-    if candidate.is_file():
-        return str(candidate)
-    repo_candidate = REPO_ROOT / model_arg
-    if repo_candidate.is_file():
-        return str(repo_candidate)
-    return model_arg
 
 
 def _masked_local_std(ch: np.ndarray, mask_f: np.ndarray, ksize: int) -> np.ndarray:
@@ -570,7 +562,7 @@ def main() -> None:
 
     predictor = SAM2Predictor(
         overrides={
-            "model": _resolve_model_ref(args.sam_model),
+            "model": resolve_model_ref(args.sam_model),
             "task": "segment",
             "mode": "predict",
             "imgsz": params.sam_imgsz,
