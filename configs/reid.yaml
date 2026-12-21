@@ -9,9 +9,9 @@ data:
   splits_doc: docs/reid-gallery-query-splits.md
   # Reassigned to separate heavy-occlusion stress test (eval.py only)
   exclude_identities:
-    - 10030413_paint
-    - 10130413_paint
-    - 12430413
+    - "10030413_paint"
+    - "10130413_paint"
+    - "12430413"
   img_size: 224
   letterbox_fill_rgb: [124, 116, 104]  # Close to ImageNet mean (≈ 0 after normalization)
   cache_max_side: 512                  # Pre-resize images in RAM for fast training (0 disables)
