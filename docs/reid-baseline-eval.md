@@ -8,7 +8,9 @@
 ## 1. Benchmark & Evaluation Setup
 
 * **Dataset:**
-  * **SOPTOM (`photo/re-id_work/06_final/`):** `21` usable *Testudo hermanni* identities, `977` deduplicated, tag-masked, background-cleaned images paired with `unmasked/`, `body_masks/`, and `tag_masks/` (`0` missing pairs).
+  * **SOPTOM (`photo/re-id_work/06_final/`):** `21` usable *Testudo hermanni* identities (`977` deduplicated, tag-masked, background-cleaned images paired with `unmasked/`, `body_masks/`, and `tag_masks/`). Based on the mask-statistics shortcut audit, they are partitioned into:
+    * **Main 5-fold train/val set:** `18` identities (`906` images, mean masked carapace area `0.0–3.7%`).
+    * **Heavy-occlusion stress test (held out, `eval.py` only):** `3` identities (`71` images) — `10030413_paint` (`14.2%`), `10130413_paint` (`18.1%`), and `12430413` (`16.6%`). Excluded from both training and `best.pt` validation selection so they cannot create an extreme-area shortcut or force aggressive occlusion on the main `18` identities.
   * **Enclosure Gallery (`photo/gallery/turtle_A/selected/`):** `25` crops of target tortoise `turtle_A` (strictly held out for final cross-domain check only — **excluded from training, validation, and `best.pt` checkpoint selection**).
   * **Background Pool (`photo/re-id_work/05_bg_pool/`):** `432` tortoise-free `256×256` enclosure background patches (`133` from `from_encloser` + `299` from `from_enclosure_video`).
 * **Evaluation Protocol ([`reid-gallery-query-splits.md`](reid-gallery-query-splits.md)):**
@@ -17,15 +19,15 @@
   * **Symmetric bidirectional evaluation:** averages `1 → 2` (`G=533, Q=469` on all `22` ids) and `2 → 1` (`G=469, Q=533`).
   * **Preprocessing:** Square letterbox with neutral fill `RGB(124, 116, 104)` (≈ `0.0` after ImageNet normalization), resized to `224×224`, ImageNet normalized. No synthetic erasing or augmentation during evaluation.
   * **Metrics:** All-gallery `Rank-1`, `Rank-5`, `mAP`, `Prototype Rank-1` (one `L2`-normalized centroid per gallery identity), mean `intra` / `inter` cosine distance, separation (`inter - intra`), and exact pure-NumPy pair `ROC-AUC`.
-* **5-Fold Open-Set Identity-Disjoint Splits (`seed=42`, SOPTOM only):**
+* **5-Fold Open-Set Identity-Disjoint Splits (`seed=42`, `18` main SOPTOM identities; `10030413_paint`, `10130413_paint`, `12430413` held out for heavy-occlusion stress test):**
 
 | Fold | Train IDs | Val/Test IDs (Unseen SOPTOM) |
 | :---: | :---: | :--- |
-| `0` | `16` | `11530413`, `11930413`, `12130413`, `12330413`, `12430413` |
-| `1` | `17` | `10530413`, `10730413`, `11030413`, `11830413` |
-| `2` | `17` | `10130413_paint`, `10830413`, `11730413`, `12230413` |
-| `3` | `17` | `10030413_paint`, `10430413`, `10630413`, `11130413` |
-| `4` | `17` | `10230413`, `10330413`, `10930413`, `11330413` |
+| `0` | `14` | TBD after regenerating `make_open_set_folds` on 18 ids |
+| `1` | `14` | TBD |
+| `2` | `14` | TBD |
+| `3` | `15` | TBD |
+| `4` | `15` | TBD |
 
 * **Hardware & Environment:** NVIDIA GTX 1060 6GB (`sm_61`, PyTorch `2.6.0+cu124`, `amp=False` FP32). All Re-ID scripts depend only on packages already in `.venv` (`torch`, `torchvision`, `opencv-python`, `numpy`, `pyyaml`).
 

@@ -10,8 +10,9 @@
 
 After manual/SAM2 tag masking, body-mask cleanup (`05_clean_masks_auto/`), and merging into `photo/re-id_work/06_final/` (excluding the three unrecoverable individuals `11230413`, `11430413`, `11630413` archived in `photo/re-id_excluded/`, plus 4 frames dropped without a valid body mask), the working SOPTOM benchmark comprises:
 
-* **Usable Identities:** `21` individuals of *Testudo hermanni* (`06_final/images/`)
-* **Total Images:** `977` deduplicated, tag-masked, background-cleaned crops (`17`–`80` images/identity, native resolution ~`1500×1500` to `2000×2000 px`), paired with `06_final/unmasked/`, `06_final/body_masks/`, and `06_final/tag_masks/`
+* **Usable Identities:** `21` individuals of *Testudo hermanni* in `06_final/images/` (`977` images), split into:
+  * **Main Train/Val Benchmark:** `18` identities (`906` images, raw masked carapace area `0.0–3.7%` per identity).
+  * **Heavy-Occlusion Stress Test (held out, `eval.py` only):** `3` identities (`71` images, `7.3%` of dataset) — `10030413_paint` (`17` imgs, `14.2%` mean area), `10130413_paint` (`19` imgs, `18.1%` mean area), and `12430413` (`35` imgs, `16.6%` mean area). Excluded from training and `best.pt` checkpoint selection based on the shortcut audit (so the remaining `18` identities only need gentle occlusion capping instead of heavy `~25%` synthetic masking).
 * **Target Enclosure Gallery & Background Pool (ready):** `photo/gallery/turtle_A/selected/` (`25` diverse crops of enclosure tortoise A) and `photo/re-id_work/05_bg_pool/` (`432` tortoise-free `256×256` enclosure background patches: `133` grass + `299` enclosure video).
 * **Masking Distribution Asymmetry (from `04_sanitized/manifest.csv`, 2,502 total boxes):**
   * **Per-image box count:** `min=0`, `p50=1`, `p75=4`, `p90=7`, `p95=10`, `max=23`
@@ -255,7 +256,7 @@ Current black-threshold segmentation (`max(R, G, B) > 15` in `python/data/crop_c
    * Populated `photo/gallery/turtle_A/selected/` (`25` diverse crops) via `python/data/prepare_gallery.py` (target tortoise B can be added with the same script when available).
 
 2. **Evaluation Protocol & Zero-Shot Baseline (`python/reid/eval.py`):**
-   * **Primary Split (Open-Set / Identity-Disjoint):** **5-fold cross-validation across SOPTOM identities** (each fold trains on `16–17` identities using **both** lighting sessions and validates on `4–5` unseen SOPTOM identities for `best.pt` selection). `turtle_A` is **strictly held out** from both training and validation/checkpoint selection, and is used only for the final cross-domain evaluation via `eval.py`.
+   * **Primary Split (Open-Set / Identity-Disjoint):** **5-fold cross-validation across the `18` main SOPTOM identities** (each fold trains on `14–15` identities using **both** lighting sessions and validates on `3–4` unseen SOPTOM identities for `best.pt` selection). Both **`turtle_A`** (cross-domain enclosure check) and the **3 heavy-occlusion stress-test identities** (`10030413_paint`, `10130413_paint`, `12430413`) are **strictly held out** from training and checkpoint selection, and evaluated separately via `eval.py`.
    * **Gallery vs. Query Split per Test Identity ([`reid-gallery-query-splits.md`](reid-gallery-query-splits.md)):** Uses the manually verified session/lighting boundary frames per tortoise and runs **symmetric bidirectional evaluation** (`Section 1 → Section 2` and `Section 2 → Section 1`, averaged) with no artificial transition gap required. Reports **all-gallery Rank-1 / Rank-5 / mAP**, **prototype/centroid Rank-1** (1 $L_2$-normalized mean gallery vector per identity), and intra- vs. inter-identity cosine-distance separation.
    * **Zero-Shot Baseline First:** Benchmark frozen ImageNet-pretrained `MobileNetV2` and `ResNet18` (and optionally `DINOv2-Small` as an upper reference bound) directly on `06_final/images/` + `photo/gallery/turtle_A/selected/` before fine-tuning.
 

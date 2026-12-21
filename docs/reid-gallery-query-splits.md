@@ -1,7 +1,7 @@
 # Stage-2 Re-ID: Manual Gallery / Query Session Splits
 
 **Related Docs:** [`reid-training-plan.md`](reid-training-plan.md) | [`reid-data-prep.md`](reid-data-prep.md)  
-**Source Data:** `photo/re-id_work/06_final/images/` (`21` SOPTOM identities, `977` images) + `photo/gallery/turtle_A/selected/` (`25` images)
+**Source Data:** `photo/re-id_work/06_final/images/` (`18` main SOPTOM identities, `906` images + `3` heavy-occlusion stress-test identities, `71` images) + `photo/gallery/turtle_A/selected/` (`25` images)
 
 ---
 
@@ -19,7 +19,8 @@ For each tortoise, the **`First Query Frame`** column specifies the first frame 
 ## Policy: Training vs. Evaluation Usage
 
 1. **Training (5-Fold Open-Set Split Across Identities) — Always Use BOTH Sections Together:**
-   * For every training identity (`16–17` identities per fold), **all images from both Section 1 and Section 2 are included in training**.
+   * For every training identity (`14–15` main identities per fold across `18` main SOPTOM identities), **all images from both Section 1 and Section 2 are included in training**.
+   * The three heavily occluded identities (`10030413_paint`, `10130413_paint`, `12430413`; `71` images, `14–18%` masked carapace area) are **reassigned to a separate heavy-occlusion stress test** (`eval.py` only, excluded from both training and `best.pt` validation selection) so they do not dominate occlusion matching or force excessive synthetic erasing on the remaining `18` identities.
    * Seeing the same training tortoise under two different lighting / camera white-balance setups is a major advantage — it directly teaches the network **cross-lighting invariance**.
    * The split frames in the table below **do not split train vs. test** (test identities are completely unseen during training); they are used **exclusively to partition Gallery vs. Query on unseen test identities during evaluation**.
 
@@ -37,8 +38,8 @@ For each tortoise, the **`First Query Frame`** column specifies the first frame 
 
 | Identity | Count | First Frame | Last Frame | Midpoint (fallback) | First Query Frame | Notes |
 | :--- | :---: | :--- | :--- | :--- | :--- | :--- |
-| `10030413_paint` | 17 | `10030413_paint_0000.png` | `10030413_paint_0115.png` | `10030413_paint_0064.png` | | |
-| `10130413_paint` | 19 | `10130413_paint_0000.png` | `10130413_paint_0102.png` | `10130413_paint_0061.png` | `10130413_paint_0063.png` | |
+| `10030413_paint` | 17 | `10030413_paint_0000.png` | `10030413_paint_0115.png` | `10030413_paint_0064.png` | | heavy-occlusion stress test (excluded from train/val) |
+| `10130413_paint` | 19 | `10130413_paint_0000.png` | `10130413_paint_0102.png` | `10130413_paint_0061.png` | `10130413_paint_0063.png` | heavy-occlusion stress test (excluded from train/val) |
 | `10230413` | 78 | `10230413_0000.png` | `10230413_0285.png` | `10230413_0138.png` | `10230413_0112.png` | |
 | `10330413` | 58 | `10330413_0000.png` | `10330413_0274.png` | `10330413_0143.png` | `10330413_0117.png` | |
 | `10430413` | 74 | `10430413_0000.png` | `10430413_0332.png` | `10430413_0183.png` | `10430413_0151.png` | |
@@ -57,7 +58,7 @@ For each tortoise, the **`First Query Frame`** column specifies the first frame 
 | `12130413` | 56 | `12130413_0000.png` | `12130413_0254.png` | `12130413_0102.png` | `12130413_0125.png` | |
 | `12230413` | 54 | `12230413_0000.png` | `12230413_0279.png` | `12230413_0109.png` | `12230413_0126.png` | |
 | `12330413` | 45 | `12330413_0000.png` | `12330413_0290.png` | `12330413_0126.png` | `12330413_0170.png` | |
-| `12430413` | 35 | `12430413_0000.png` | `12430413_0236.png` | `12430413_0115.png` | `12430413_0143.png` | |
+| `12430413` | 35 | `12430413_0000.png` | `12430413_0236.png` | `12430413_0115.png` | `12430413_0143.png` | heavy-occlusion stress test (excluded from train/val) |
 
 ---
 
