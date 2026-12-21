@@ -111,11 +111,13 @@ def _train_one_fold(
     k = int(train_cfg.get("k", 4))
     steps_per_epoch = int(train_cfg.get("steps_per_epoch", 30))
     sampler = PKSampler(train_ds.labels, p=p, k=k, steps_per_epoch=steps_per_epoch, seed=fold_seed)
+    num_workers = int(train_cfg.get("num_workers", 0))
     loader = DataLoader(
         train_ds,
         batch_sampler=sampler,
-        num_workers=int(train_cfg.get("num_workers", 0)),
+        num_workers=num_workers,
         pin_memory=(device.type == "cuda"),
+        persistent_workers=(num_workers > 0),
     )
 
     backbone_name = str(model_cfg.get("backbone", "mobilenet_v2"))

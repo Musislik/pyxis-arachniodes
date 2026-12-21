@@ -39,7 +39,7 @@ train:
   weight_decay: 0.01
   freeze_backbone_epochs: 5
   eval_every: 5
-  num_workers: 0           # 0 is fast and avoids OpenCV/RAM fork duplication with in-memory cache
+  num_workers: 6           # Parallel CPU augmentation workers (cv2.setNumThreads(0) prevents fork deadlocks)
   device: cuda             # cuda | cpu
   amp: false               # FP32 required for numerical stability on Pascal (GTX 1060 sm_61)
   seed: 42
