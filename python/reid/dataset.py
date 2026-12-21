@@ -379,7 +379,7 @@ def _apply_photometry_and_degradation(
         hsv[:, :, 1] = np.clip(hsv[:, :, 1] * s_factor, 0, 255)
         out = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2RGB)
 
-    # Directional linear brightness gradient (mimics harsh partial sun / shelter shadow).
+    # Directional darken-only shadow gradient (mimics partial sun / shelter shadow without clipping highlights).
     if float(rng.random()) < float(aug_cfg.get("shadow_prob", 0.40)):
         theta = float(rng.uniform(0.0, 2.0 * math.pi))
         xs = np.linspace(-1.0, 1.0, w, dtype=np.float32)
@@ -387,7 +387,8 @@ def _apply_photometry_and_degradation(
         xx, yy = np.meshgrid(xs, ys)
         proj = xx * math.cos(theta) + yy * math.sin(theta)
         strength = float(rng.uniform(0.20, 0.55))
-        grad = 1.0 + strength * proj
+        # Map proj from [-1, 1] -> [0, 1] so multiplier stays in [1 - strength, 1.0].
+        grad = 1.0 - strength * np.clip(0.5 * (proj + 1.0), 0.0, 1.0)
         out = np.clip(out.astype(np.float32) * grad[:, :, None], 0, 255).astype(np.uint8)
 
     # Resolution degradation (bridge ~1800px SOPTOM -> 48-128px enclosure detections).
@@ -553,7 +554,13 @@ class TortoiseTrainDataset(Dataset[tuple[torch.Tensor, int]]):
 
 
 class TortoiseEvalDataset(Dataset[tuple[torch.Tensor, int]]):
-    """Deterministic evaluation dataset: square letterbox + resize + ImageNet normalize."""
+    """Deterministic evaluation dataset: square letterbox + resize + ImageNet normalize.
+
+    Uses black padding (0, 0, 0) for studio-segmented SOPTOM records (paired with
+    body_mask / unmasked assets) so letterbox bars blend seamlessly into the black
+    background instead of creating >2-sigma edges or aspect-ratio cues. Keeps
+    letterbox_fill_rgb (neutral grey) for unsegmented enclosure crops (e.g. turtle_A).
+    """
 
     def __init__(
         self,
@@ -561,6 +568,7 @@ class TortoiseEvalDataset(Dataset[tuple[torch.Tensor, int]]):
         label_to_idx: dict[str, int] | None = None,
         img_size: int = 224,
         letterbox_fill_rgb: tuple[int, int, int] = NEUTRAL_FILL_RGB,
+        studio_fill_rgb: tuple[int, int, int] = (0, 0, 0),
     ) -> None:
         self.records = list(records)
         if label_to_idx is None:
@@ -570,6 +578,7 @@ class TortoiseEvalDataset(Dataset[tuple[torch.Tensor, int]]):
             self.label_to_idx = dict(label_to_idx)
         self.img_size = int(img_size)
         self.fill_rgb = tuple(int(v) for v in letterbox_fill_rgb)
+        self.studio_fill_rgb = tuple(int(v) for v in studio_fill_rgb)
 
     def __len__(self) -> int:
         return len(self.records)
@@ -580,7 +589,12 @@ class TortoiseEvalDataset(Dataset[tuple[torch.Tensor, int]]):
         if bgr is None:
             raise FileNotFoundError(f"Failed to read image: {rec.image_path}")
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        rgb = letterbox_rgb(rgb, size=self.img_size, fill_rgb=self.fill_rgb)
+        pad_fill = (
+            self.studio_fill_rgb
+            if (rec.body_mask_path is not None or rec.unmasked_path is not None)
+            else self.fill_rgb
+        )
+        rgb = letterbox_rgb(rgb, size=self.img_size, fill_rgb=pad_fill)
         return rgb_to_tensor(rgb), self.label_to_idx[rec.identity]
 
 
