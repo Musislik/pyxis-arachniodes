@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import csv
 import json
 import os
@@ -514,6 +515,119 @@ def run_interactive_review(
     return saved_count
 
 
+def _init_worker() -> None:
+    """Pin OpenCV to a single thread inside each worker process to avoid oversubscription."""
+    cv2.setNumThreads(1)
+
+
+def _export_identity_task(
+    task: tuple[
+        str,
+        list[Path],
+        Path | None,
+        Path | None,
+        Path,
+        Path,
+        Path | None,
+        Path,
+        Path,
+        int,
+        int,
+        bool,
+    ],
+) -> tuple[str, int, int, list[dict[str, str | int]]]:
+    """Export sanitized crops, masks, preview grid, and manifest rows for one identity."""
+    (
+        identity,
+        paths,
+        primary_masks_dir,
+        fallback_masks_dir,
+        reviewed_root,
+        sanitized_root,
+        body_masks_dir,
+        body_out_root,
+        previews_dir,
+        bbox_pad,
+        min_area,
+        write_all_masks,
+    ) = task
+
+    has_body_masks = body_masks_dir is not None and body_masks_dir.is_dir()
+    (reviewed_root / identity).mkdir(parents=True, exist_ok=True)
+    (sanitized_root / identity).mkdir(parents=True, exist_ok=True)
+    if has_body_masks:
+        (body_out_root / identity).mkdir(parents=True, exist_ok=True)
+
+    preview_tiles: list[tuple[np.ndarray, str]] = []
+    id_masked = 0
+    rows: list[dict[str, str | int]] = []
+
+    for img_path in paths:
+        img = cv2.imread(str(img_path))
+        if img is None:
+            raise RuntimeError(f"Could not read image: {img_path}")
+        h, w = img.shape[:2]
+
+        mask = _load_mask_from_dir(primary_masks_dir, identity, img_path, height=h, width=w)
+        if mask is None and fallback_masks_dir is not None:
+            mask = _load_mask_from_dir(fallback_masks_dir, identity, img_path, height=h, width=w)
+        if mask is None:
+            mask = np.zeros((h, w), dtype=np.uint8)
+
+        out_name = f"{img_path.stem}.png"
+        mask_out_path = reviewed_root / identity / out_name
+        if write_all_masks or not mask_out_path.is_file():
+            _save_mask_atomic(mask_out_path, mask)
+
+        sanitized, bboxes = apply_bbox_mask(
+            image_bgr=img,
+            mask=mask,
+            fill_bgr=NEUTRAL_FILL_BGR,
+            pad_px=bbox_pad,
+            min_area=min_area,
+        )
+        cv2.imwrite(str(sanitized_root / identity / out_name), sanitized)
+
+        if has_body_masks and body_masks_dir is not None:
+            for bm_cand in (
+                body_masks_dir / identity / out_name,
+                body_masks_dir / identity / img_path.name,
+            ):
+                if bm_cand.is_file():
+                    shutil.copy2(bm_cand, body_out_root / identity / out_name)
+                    break
+
+        masked_px = sum((x2 - x1) * (y2 - y1) for x1, y1, x2, y2 in bboxes)
+        area_ratio = float(masked_px) / float(max(1, h * w))
+        if bboxes:
+            id_masked += 1
+
+        rows.append(
+            {
+                "identity": identity,
+                "filename": out_name,
+                "num_bboxes": len(bboxes),
+                "masked_area_ratio": f"{area_ratio:.4f}",
+                "bboxes_json": json.dumps(bboxes),
+            }
+        )
+
+        left_vis = overlay_mask_bgr(
+            img,
+            mask,
+            draw_bboxes=True,
+            bbox_pad=bbox_pad,
+            min_area=min_area,
+        )
+        sep = np.full((h, max(2, w // 60), 3), 80, dtype=np.uint8)
+        pair_tile = np.hstack((left_vis, sep, sanitized))
+        preview_tiles.append((pair_tile, f"{img_path.stem} [{len(bboxes)} boxes]"))
+
+    grid = render_contact_sheet(preview_tiles, cols=3, tile_size=(384, 192))
+    cv2.imwrite(str(previews_dir / f"{identity}_review_grid.jpg"), grid, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    return identity, id_masked, len(paths), rows
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Review/edit tag masks and apply neutral-gray rectangular bbox masking."
@@ -592,6 +706,12 @@ def main() -> None:
         default=12,
         help="Initial brush radius (pixels) in interactive mode.",
     )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=6,
+        help="Worker processes for export/sanitization (1 disables multiprocessing).",
+    )
     args = parser.parse_args()
 
     if not args.cropped_dir.is_dir():
@@ -613,37 +733,39 @@ def main() -> None:
             f"Pass --resume to continue from them instead of reloading --tag-masks-dir."
         )
 
+    need_preload = args.interactive or args.masks_only
     items: list[FrameItem] = []
-    loaded_from_saved = 0
-    loaded_from_input = 0
-    for identity, paths in identities.items():
-        for p in paths:
-            img = cv2.imread(str(p))
-            if img is None:
-                raise RuntimeError(f"Could not read image: {p}")
-            h, w = img.shape[:2]
-            saved_mask = (
-                _load_mask_from_dir(reviewed_root, identity, p, height=h, width=w)
-                if args.resume
-                else None
-            )
-            if saved_mask is not None:
-                mask = saved_mask
-                loaded_from_saved += 1
-            else:
-                input_mask = _load_mask_from_dir(args.tag_masks_dir, identity, p, height=h, width=w)
-                if input_mask is not None:
-                    mask = input_mask
-                    loaded_from_input += 1
+    if need_preload:
+        loaded_from_saved = 0
+        loaded_from_input = 0
+        for identity, paths in identities.items():
+            for p in paths:
+                img = cv2.imread(str(p))
+                if img is None:
+                    raise RuntimeError(f"Could not read image: {p}")
+                h, w = img.shape[:2]
+                saved_mask = (
+                    _load_mask_from_dir(reviewed_root, identity, p, height=h, width=w)
+                    if args.resume
+                    else None
+                )
+                if saved_mask is not None:
+                    mask = saved_mask
+                    loaded_from_saved += 1
                 else:
-                    mask = np.zeros((h, w), dtype=np.uint8)
-            items.append(FrameItem(identity=identity, img_path=p, mask=mask, height=h, width=w))
+                    input_mask = _load_mask_from_dir(args.tag_masks_dir, identity, p, height=h, width=w)
+                    if input_mask is not None:
+                        mask = input_mask
+                        loaded_from_input += 1
+                    else:
+                        mask = np.zeros((h, w), dtype=np.uint8)
+                items.append(FrameItem(identity=identity, img_path=p, mask=mask, height=h, width=w))
 
-    if args.resume:
-        print(
-            f"Resume load: {loaded_from_saved} masks from {reviewed_root}, "
-            f"{loaded_from_input} fallback masks from {args.tag_masks_dir}"
-        )
+        if args.resume:
+            print(
+                f"Resume load: {loaded_from_saved} masks from {reviewed_root}, "
+                f"{loaded_from_input} fallback masks from {args.tag_masks_dir}"
+            )
 
     if args.interactive:
         if args.only_masked:
@@ -694,87 +816,66 @@ def main() -> None:
         print(f"Masks-only export complete: {written} mask(s) written -> {reviewed_root}")
         return
 
+    if args.interactive:
+        # Flush any in-memory edits before worker processes read masks from disk.
+        for it in items:
+            out_path = reviewed_root / it.identity / f"{it.img_path.stem}.png"
+            if it.dirty or not out_path.is_file():
+                _save_mask_atomic(out_path, it.mask)
+                it.dirty = False
+        primary_masks_dir: Path | None = reviewed_root
+        fallback_masks_dir: Path | None = None
+        write_all_masks = False
+    elif args.resume:
+        primary_masks_dir = reviewed_root
+        fallback_masks_dir = args.tag_masks_dir
+        write_all_masks = False
+    else:
+        primary_masks_dir = args.tag_masks_dir
+        fallback_masks_dir = None
+        write_all_masks = args.tag_masks_dir.resolve() != reviewed_root.resolve()
+
     sanitized_root = args.out_dir / "sanitized"
     body_out_root = args.out_dir / "body_masks"
     previews_dir = args.out_dir / "previews"
     previews_dir.mkdir(parents=True, exist_ok=True)
 
-    has_body_masks = args.body_masks_dir is not None and args.body_masks_dir.is_dir()
-    items_by_id: dict[str, list[FrameItem]] = {}
-    for it in items:
-        items_by_id.setdefault(it.identity, []).append(it)
+    tasks = [
+        (
+            identity,
+            paths,
+            primary_masks_dir,
+            fallback_masks_dir,
+            reviewed_root,
+            sanitized_root,
+            args.body_masks_dir,
+            body_out_root,
+            previews_dir,
+            args.bbox_pad,
+            args.min_area,
+            write_all_masks,
+        )
+        for identity, paths in identities.items()
+    ]
 
     manifest_rows: list[dict[str, str | int]] = []
     total_masked_frames = 0
+    total_frames = sum(len(paths) for paths in identities.values())
 
-    for identity, id_items in items_by_id.items():
-        (reviewed_root / identity).mkdir(parents=True, exist_ok=True)
-        (sanitized_root / identity).mkdir(parents=True, exist_ok=True)
-        if has_body_masks:
-            (body_out_root / identity).mkdir(parents=True, exist_ok=True)
+    workers = max(1, args.workers)
+    if workers > 1 and len(tasks) > 1:
+        max_workers = min(workers, len(tasks))
+        print(f"Exporting {len(tasks)} identities ({total_frames} frames) using {max_workers} worker processes...")
+        with ProcessPoolExecutor(max_workers=max_workers, initializer=_init_worker) as executor:
+            results = list(executor.map(_export_identity_task, tasks))
+    else:
+        _init_worker()
+        results = [_export_identity_task(task) for task in tasks]
 
-        preview_tiles: list[tuple[np.ndarray, str]] = []
-        id_masked = 0
-
-        for it in id_items:
-            img = cv2.imread(str(it.img_path))
-            if img is None:
-                raise RuntimeError(f"Could not read image: {it.img_path}")
-
-            out_name = f"{it.img_path.stem}.png"
-            mask_out_path = reviewed_root / identity / out_name
-            if it.dirty or not mask_out_path.is_file() or (not args.interactive and not args.resume):
-                _save_mask_atomic(mask_out_path, it.mask)
-                it.dirty = False
-
-            sanitized, bboxes = apply_bbox_mask(
-                image_bgr=img,
-                mask=it.mask,
-                fill_bgr=NEUTRAL_FILL_BGR,
-                pad_px=args.bbox_pad,
-                min_area=args.min_area,
-            )
-            cv2.imwrite(str(sanitized_root / identity / out_name), sanitized)
-
-            if has_body_masks and args.body_masks_dir is not None:
-                for bm_cand in (
-                    args.body_masks_dir / identity / out_name,
-                    args.body_masks_dir / identity / it.img_path.name,
-                ):
-                    if bm_cand.is_file():
-                        shutil.copy2(bm_cand, body_out_root / identity / out_name)
-                        break
-
-            masked_px = sum((x2 - x1) * (y2 - y1) for x1, y1, x2, y2 in bboxes)
-            area_ratio = float(masked_px) / float(max(1, it.height * it.width))
-            if bboxes:
-                id_masked += 1
-                total_masked_frames += 1
-
-            manifest_rows.append(
-                {
-                    "identity": identity,
-                    "filename": out_name,
-                    "num_bboxes": len(bboxes),
-                    "masked_area_ratio": f"{area_ratio:.4f}",
-                    "bboxes_json": json.dumps(bboxes),
-                }
-            )
-
-            left_vis = overlay_mask_bgr(
-                img,
-                it.mask,
-                draw_bboxes=True,
-                bbox_pad=args.bbox_pad,
-                min_area=args.min_area,
-            )
-            sep = np.full((it.height, max(2, it.width // 60), 3), 80, dtype=np.uint8)
-            pair_tile = np.hstack((left_vis, sep, sanitized))
-            preview_tiles.append((pair_tile, f"{it.img_path.stem} [{len(bboxes)} boxes]"))
-
-        grid = render_contact_sheet(preview_tiles, cols=3, tile_size=(384, 192))
-        cv2.imwrite(str(previews_dir / f"{identity}_review_grid.jpg"), grid, [cv2.IMWRITE_JPEG_QUALITY, 92])
-        print(f"  {identity}: masked {id_masked} / {len(id_items)} frames")
+    for identity, id_masked, id_total, rows in results:
+        total_masked_frames += id_masked
+        manifest_rows.extend(rows)
+        print(f"  {identity}: masked {id_masked} / {id_total} frames")
 
     manifest_path = args.out_dir / "manifest.csv"
     fieldnames = [
@@ -797,7 +898,7 @@ def main() -> None:
         raise
 
     print(
-        f"Sanitization complete: {total_masked_frames} / {len(items)} frames had tag boxes filled "
+        f"Sanitization complete: {total_masked_frames} / {total_frames} frames had tag boxes filled "
         f"with neutral RGB (124, 116, 104) -> {sanitized_root}\n"
         f"  masks={reviewed_root}\n"
         f"  manifest={manifest_path}\n"
