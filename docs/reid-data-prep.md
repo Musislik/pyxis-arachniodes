@@ -9,7 +9,7 @@
 Dataset SOPTOM (`photo/re-id/`, 24 jedinců *Testudo hermanni*) má tři specifika, která je nutné vyřešit před tréninkem Re-ID enkodéru:
 
 1. **Nedokonale začerněné pozadí:** Kolem krunýře zůstávají drobné zbytky pozadí. Ruční anotace bounding boxů není nutná — polohu želvy i čistou masku lze získat automaticky prahováním nad šumem černé a výběrem největší souvislé komponenty.
-2. **Jeden dlouhý burst na jedince:** Snímky jednoho jedince pocházejí z jedné souvislé sekvence. Je nutné sekvenci proředit podle vizuální rozdílnosti po ořezu a při následném vyhodnocení používat primárně **identity-disjoint (open-set) split** (případně doplňkový within-ID split rozdělený souvislými časovými bloky s vyhozenou přechodovou mezerou, nikoli náhodně).
+2. **Burst sekvence (typicky 2+ záběry za odlišného nasvícení na jedince):** Snímky jednoho jedince obsahují husté burst sekvence, obvykle rozdělené alespoň do dvou samostatných záběrů za mírně odlišných světelných podmínek. Je nutné sekvence proředit podle vizuální rozdílnosti (kosinová vzdálenost po ořezu) a při následném vyhodnocení používat primárně **identity-disjoint (open-set) split**; pro rozdělení `gallery` vs. `query` uvnitř testovací identity pak oddělit první a druhou polovinu (jednotlivé světelné bloky, nikoli náhodný výběr — po deduplikaci už není potřeba uměle vyhazovat přechodovou mezeru).
 3. **Umělé značky (kovové plechy a barevné značky na krunýři):** Musí být zamaskovány (minimálně povinně pro validační/testovací sadu a ideálně i pro trénink), aby síť nepoužívala zkratky (*Clever Hans effect*).
    - Pracuje se vždy s **celým krunýřem** (odpovídá výstupům Stage-1 `YOLOv8n` ve videu, kde má stojící želva jen cca `48×31 px` až `62×38 px`), nikoli s malými náhodnými výřezy.
    - Zamaskované oblasti (plechy i barevné značky, bez inpaintingu) se vyplňují **obdélníkovou maskou (bounding boxem) neutrální barvy** `(124, 116, 104)` (blízká nule po ImageNet normalizaci), nikoli čistou černou, aby se nepletly s černým pigmentem krunýře.
@@ -66,7 +66,7 @@ Skripty jsou navržené modulárně tak, aby šlo vyzkoušet oba způsoby maskov
 ---
 
 ### 3.3 `python/data/dedup_bursts.py` — Redukce burst sekvencí podle rozdílnosti
-* **Účel:** Zredukovat jeden dlouhý burst na želvu na menší sadu (např. 15–30) vizuálně odlišných pohledů bez téměř duplicitních snímků.
+* **Účel:** Zredukovat burst sekvence u každé želvy na menší sadu vizuálně odlišných pohledů bez téměř duplicitních snímků při zachování rozmanitosti úhlů i světelných podmínek.
 * **Vstup:** Oříznuté snímky z `crop_carapace.py` (a případně už vytvořené masky značek z Postupu 2).
 * **Chování:**
   * Seřadí snímky jedince v sekvenci burstu (podle EXIF času, pokud existuje, jinak podle názvu souboru).

@@ -254,7 +254,7 @@ Current black-threshold segmentation (`max(R, G, B) > 15` in `python/data/crop_c
 
 2. **Evaluation Protocol & Zero-Shot Baseline (`python/reid/eval.py`):**
    * **Primary Split (Open-Set / Identity-Disjoint):** **5-fold cross-validation across identities** (each fold trains on `16–17` identities and tests on `4–5` unseen identities), matching the real deployment requirement of identifying unseen enclosure tortoises.
-   * **Gallery vs. Query Split per Test Identity:** Split temporally (e.g., first vs. second lighting block / temporally separated chunks) and compute **Rank-1, Rank-5, mAP**, and intra- vs. inter-identity cosine-distance distributions.
+   * **Gallery vs. Query Split per Test Identity:** Because SOPTOM individuals typically span **two capture sessions under slightly different lighting conditions** (and `dedup_bursts.py` already removed near-duplicate burst frames by cosine distance), split the ordered sequence into two contiguous halves/lighting blocks (**1st half = Gallery, 2nd half = Query**, with no artificial transition gap required) rather than randomly—forcing cross-lighting generalization instead of same-session white-balance matching. Compute **Rank-1, Rank-5, mAP**, and intra- vs. inter-identity cosine-distance distributions.
    * **Zero-Shot Baseline First:** Benchmark frozen ImageNet-pretrained `MobileNetV2` and `ResNet18` (and optionally `DINOv2-Small` as an upper reference bound) before fine-tuning to establish a clear improvement baseline.
 
 3. **Metric Learning Training (`configs/reid.yaml`, `python/reid/train.py`):**
