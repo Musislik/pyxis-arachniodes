@@ -110,7 +110,8 @@ Oba skripty pracují nedestruktivně — originální ořezy nemění, pouze ukl
   2. **Interaktivní oprava (volitelný režim):** V OpenCV okně projde problémové snímky:
      * `Enter` / `Space` = schválit masku,
      * levý tah myší = dokreslit masku (přehlédnutý plech/barva),
-     * pravý tah myší = vygumovat falešný zásah.
+     * pravý tah myší = vygumovat falešný zásah,
+     * prostřední klik (`MMB`) / `Shift+RMB` / klávesa `x` nad shlukem = smazat celý souvislý shluk masky najednou.
   3. **Finální aplikace:** Kolem každé schválené komponenty masky vezme obdélník (bounding box s malým paddingem, aby nezůstal barevný okraj) a vyplní jej neutrální barvou `(124, 116, 104)` sladěnou s `RandomErasing`, poté uloží čistý dataset připravený pro split a trénink v `python/reid/`.
 * **Výstup:** Finální sanitované snímky (`sanitized/<id>/*.png`) + aktualizovaný `manifest.csv`.
 
