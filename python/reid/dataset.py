@@ -133,9 +133,9 @@ def apply_adaptive_occlusion(
     body_mask: np.ndarray,
     real_boxes: list[tuple[int, int, int, int]],
     rng: np.random.Generator,
-    max_expand_ratio: float = 0.02,
+    max_expand_ratio: float = 0.01,
     max_occ_cap: float = 0.22,
-    clean_regime_prob: float = 0.05,
+    clean_regime_prob: float = 0.0,
     fill_rgb: tuple[int, int, int] = NEUTRAL_FILL_RGB,
 ) -> np.ndarray:
     """Apply outward-only real tag jitter + budget-aware target-regime RandomErasing.
@@ -528,9 +528,9 @@ class TortoiseTrainDataset(Dataset[tuple[torch.Tensor, int]]):
                 body_mask=body_mask,
                 real_boxes=item.real_boxes,
                 rng=rng,
-                max_expand_ratio=float(self.aug_cfg.get("max_expand_ratio", 0.02)),
+                max_expand_ratio=float(self.aug_cfg.get("max_expand_ratio", 0.01)),
                 max_occ_cap=float(self.aug_cfg.get("max_occ_cap", 0.22)),
-                clean_regime_prob=float(self.aug_cfg.get("clean_regime_prob", 0.05)),
+                clean_regime_prob=float(self.aug_cfg.get("clean_regime_prob", 0.0)),
                 fill_rgb=self.fill_rgb,
             )
 

@@ -45,9 +45,9 @@ augmentation:
   # Outward-only real tag mask expansion + budget-aware adaptive RandomErasing
   adaptive_occlusion: true
   base_pad_px: 4
-  max_expand_ratio: 0.02
+  max_expand_ratio: 0.01
   max_occ_cap: 0.22
-  clean_regime_prob: 0.05
+  clean_regime_prob: 0.0
   # Online background randomization from enclosure pool
   bg_randomization: true
   bg_pool_prob: 0.50
