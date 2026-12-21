@@ -12,7 +12,7 @@
     * **Main 5-fold train/val set:** `18` identities (`906` images, mean masked carapace area `0.0–3.7%`).
     * **Heavy-occlusion stress test (held out, `eval.py` only):** `3` identities (`71` images) — `10030413_paint` (`14.2%`), `10130413_paint` (`18.1%`), and `12430413` (`16.6%`). Excluded from both training and `best.pt` validation selection so they cannot create an extreme-area shortcut or force aggressive occlusion on the main `18` identities.
   * **Enclosure Gallery (`photo/gallery/turtle_A/selected/`):** `25` crops of target tortoise `turtle_A` (strictly held out for final cross-domain check only — **excluded from training, validation, and `best.pt` checkpoint selection**).
-  * **Background Pool (`photo/re-id_work/05_bg_pool/`):** `430` tortoise-free `256×256` enclosure background patches (`131` from `from_encloser` after removing blown-out `bg_encloser_0113.jpg` + `299` from `from_enclosure_video`).
+  * **Background Pool (`photo/re-id_work/05_bg_pool/`):** `95` deduplicated tortoise-free `256×256` enclosure background patches (`83` from `from_encloser` + `12` from `from_enclosure_video`; `335` duplicates archived in `05_bg_pool_dups/` via `python/data/dedup_bg_pool.py`).
 * **Evaluation Protocol ([`reid-gallery-query-splits.md`](reid-gallery-query-splits.md)):**
   * Parses all `22` identity session boundaries directly from the Markdown table (`10030413_paint` and `turtle_A` fall back to midpoint; all other `20` identities use manual `First Query Frame` boundaries).
   * Section totals: SOPTOM `Section 1 = 521`, `Section 2 = 456`; `turtle_A` `Section 1 = 12`, `Section 2 = 13`.
