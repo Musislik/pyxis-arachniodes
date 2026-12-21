@@ -93,7 +93,7 @@ def _detect_color_marks(
         return mask
 
     k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k_open)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k_close)
     mask = cv2.bitwise_and(mask, body_mask)
@@ -226,6 +226,16 @@ def _extract_yoloe_instances(result: object, height: int, width: int) -> list[np
     instances: list[np.ndarray] = []
     masks = getattr(result, "masks", None)
     if masks is not None:
+        data = getattr(masks, "data", None)
+        if data is not None and len(data) > 0 and tuple(data.shape[-2:]) == (height, width):
+            arr = data.detach().cpu().numpy()
+            for idx in range(arr.shape[0]):
+                inst = (arr[idx] > 0.5).astype(np.uint8) * 255
+                if np.any(inst):
+                    instances.append(inst)
+            if instances:
+                return instances
+
         polys = getattr(masks, "xy", None)
         if polys:
             for poly in polys:
@@ -238,7 +248,6 @@ def _extract_yoloe_instances(result: object, height: int, width: int) -> list[np
             if instances:
                 return instances
 
-        data = getattr(masks, "data", None)
         if data is not None and len(data) > 0:
             arr = data.detach().cpu().numpy()
             for idx in range(arr.shape[0]):
@@ -337,7 +346,7 @@ def main() -> None:
     parser.add_argument(
         "--min-area-ratio",
         type=float,
-        default=0.0002,
+        default=0.0005,
         help="Minimum candidate area as fraction of body_mask area.",
     )
     parser.add_argument(
