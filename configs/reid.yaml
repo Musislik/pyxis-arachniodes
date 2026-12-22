@@ -3,8 +3,8 @@
 
 data:
   final_dir: photo/re-id_work/06_final
-  gallery_dir: photo/gallery/turtle_A/selected
-  gallery_identity: turtle_A
+  gallery_dir: photo/gallery/tortoise_A/selected
+  gallery_identity: tortoise_A
   bg_pool_dir: photo/re-id_work/05_bg_pool
   splits_doc: docs/reid-gallery-query-splits.md
   # Reassigned to separate heavy-occlusion stress test (eval.py only)

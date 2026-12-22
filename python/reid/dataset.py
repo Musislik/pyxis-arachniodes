@@ -559,7 +559,7 @@ class TortoiseEvalDataset(Dataset[tuple[torch.Tensor, int]]):
     Uses black padding (0, 0, 0) for studio-segmented SOPTOM records (paired with
     body_mask / unmasked assets) so letterbox bars blend seamlessly into the black
     background instead of creating >2-sigma edges or aspect-ratio cues. Keeps
-    letterbox_fill_rgb (neutral grey) for unsegmented enclosure crops (e.g. turtle_A).
+    letterbox_fill_rgb (neutral grey) for unsegmented enclosure crops (e.g. tortoise_A).
     """
 
     def __init__(

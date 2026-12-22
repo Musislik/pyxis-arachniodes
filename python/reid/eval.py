@@ -310,10 +310,10 @@ def _print_summary(tag: str, result: dict) -> None:
             f"| mAP: {d['map']*100:5.1f}% | Proto R1: {d['proto_rank1']*100:5.1f}% "
             f"| G={d['num_gallery']} Q={d['num_queries']}"
         )
-    if "turtle_A" in result["per_identity"]:
-        ta = result["per_identity"]["turtle_A"]
+    if "tortoise_A" in result["per_identity"]:
+        ta = result["per_identity"]["tortoise_A"]
         print(
-            f"  turtle_A | Rank-1: {ta['rank1']*100:5.1f}% | mAP: {ta['map']*100:5.1f}% "
+            f"  tortoise_A | Rank-1: {ta['rank1']*100:5.1f}% | mAP: {ta['map']*100:5.1f}% "
             f"| Proto R1: {ta['proto_rank1']*100:5.1f}% | Intra: {ta['intra_dist_mean']:.3f} "
             f"| Inter: {ta['inter_dist_mean']:.3f}"
         )
@@ -325,8 +325,8 @@ def main() -> None:
     parser.add_argument("--zeroshot", action="store_true", help="Evaluate frozen ImageNet backbone.")
     parser.add_argument("--checkpoint", type=Path, default=None, help="Path to trained .pt checkpoint.")
     parser.add_argument("--final-dir", type=Path, default=REPO_ROOT / "photo/re-id_work/06_final")
-    parser.add_argument("--gallery-dir", type=Path, default=REPO_ROOT / "photo/gallery/turtle_A/selected")
-    parser.add_argument("--gallery-identity", default="turtle_A")
+    parser.add_argument("--gallery-dir", type=Path, default=REPO_ROOT / "photo/gallery/tortoise_A/selected")
+    parser.add_argument("--gallery-identity", default="tortoise_A")
     parser.add_argument("--no-gallery", action="store_true", help="Exclude enclosure gallery identity.")
     parser.add_argument("--splits-doc", type=Path, default=REPO_ROOT / "docs/reid-gallery-query-splits.md")
     parser.add_argument("--img-size", type=int, default=224)

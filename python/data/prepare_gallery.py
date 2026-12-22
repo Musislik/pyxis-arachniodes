@@ -292,7 +292,7 @@ def main() -> None:
         default=REPO_ROOT / "photo" / "re-id" / "encloser",
         help="Directory of raw enclosure tortoise photos (auto-falls back to photo/gallery/<identity>_raw).",
     )
-    parser.add_argument("--identity", type=str, default="turtle_A")
+    parser.add_argument("--identity", type=str, default="tortoise_A")
     parser.add_argument("--gallery-root", type=Path, default=REPO_ROOT / "photo" / "gallery")
     parser.add_argument("--bg-pool-dir", type=Path, default=REPO_ROOT / "photo" / "re-id_work" / "05_bg_pool")
     parser.add_argument(

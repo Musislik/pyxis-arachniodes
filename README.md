@@ -36,7 +36,7 @@ pyxis-arachniodes/
 │   ├── re-id/                   # SOPTOM dataset (24 jedinců)
 │   ├── re-id_work/              # Soběstačný finální dataset (06_final/) a pool pozadí (05_bg_pool/)
 │   ├── enclosure/               # Roboflow dataset, extrahované snímky a finetune_roi960/
-│   ├── gallery/                 # Referenční snímky krunýřů cílové želvy (turtle_A/, turtle_A_raw/)
+│   ├── gallery/                 # Referenční snímky krunýřů cílové želvy (tortoise_A/, tortoise_A_raw/)
 │   ├── calibration/             # 100–300 snímků pro INT8 kalibraci
 │   └── videos/                  # Testovací videozáznamy z výběhu
 │

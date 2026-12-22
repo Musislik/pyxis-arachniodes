@@ -15,7 +15,7 @@
   * `photo/re-id_work/06_final/images/`: `21` identities / `977` images total
     * Main 5-fold CV set: `18` identities / `906` images
     * Excluded heavy-occlusion stress test: `3` identities / `71` images (`10030413_paint`: `17`, `10130413_paint`: `19`, `12430413`: `35`)
-  * `photo/gallery/turtle_A/selected/`: `1` identity / `25` images (strictly held out for `eval.py`)
+  * `photo/gallery/tortoise_A/selected/`: `1` identity / `25` images (strictly held out for `eval.py`)
   * `photo/re-id_work/05_bg_pool/`: `95` deduplicated background patches (`photo/` untouched)
 * **Execution Order:** Sequential on a single GPU (no concurrent training jobs).
 
@@ -56,7 +56,7 @@ Run from `/home/musislik/Projekty/pyxis-arachniodes`:
 /usr/bin/time -p .venv/bin/python -m python.reid.train --config configs/reid.yaml --all-folds --backbone resnet18 --loss supcon --run-name reid_resnet18_supcon_baseline
 ```
 
-### 3.2 Standard Evaluation (`eval.py`: Unseen SOPTOM Test IDs + Held-Out `turtle_A`)
+### 3.2 Standard Evaluation (`eval.py`: Unseen SOPTOM Test IDs + Held-Out `tortoise_A`)
 
 Executed for each `<run_name>` in `reid_mobilenetv2_triplet_baseline`, `reid_resnet18_triplet_baseline`, `reid_mobilenetv2_supcon_baseline`, `reid_resnet18_supcon_baseline`:
 
@@ -144,7 +144,7 @@ Total GPU runtime across all 4 training runs: `4h 24m 47s` (`15,887.31 s`), plus
 
 ### 5.1 `ResNet18` + `Triplet` (`reid_resnet18_triplet_baseline`)
 
-| Fold | Best Epoch | Rank-1 | Rank-5 | mAP | Proto R1 | Intra | Inter | Sep | Pair AUC | `turtle_A` R1 |
+| Fold | Best Epoch | Rank-1 | Rank-5 | mAP | Proto R1 | Intra | Inter | Sep | Pair AUC | `tortoise_A` R1 |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `0` | `35` | `97.2%` | `98.8%` | `93.7%` | `98.3%` | `0.384` | `1.007` | `0.623` | `0.971` | `84.0%` |
 | `1` | `55` | `88.1%` | `97.9%` | `80.8%` | `91.9%` | `0.317` | `0.752` | `0.435` | `0.897` | `76.6%` |
@@ -155,7 +155,7 @@ Total GPU runtime across all 4 training runs: `4h 24m 47s` (`15,887.31 s`), plus
 
 ### 5.2 `MobileNetV2` + `SupCon` (`reid_mobilenetv2_supcon_baseline`)
 
-| Fold | Best Epoch | Rank-1 | Rank-5 | mAP | Proto R1 | Intra | Inter | Sep | Pair AUC | `turtle_A` R1 |
+| Fold | Best Epoch | Rank-1 | Rank-5 | mAP | Proto R1 | Intra | Inter | Sep | Pair AUC | `tortoise_A` R1 |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `0` | `40` | `80.3%` | `95.4%` | `76.2%` | `89.5%` | `0.512` | `0.803` | `0.290` | `0.874` | `100.0%` |
 | `1` | `30` | `87.2%` | `98.1%` | `75.0%` | `93.3%` | `0.525` | `0.782` | `0.256` | `0.879` | `91.7%` |
@@ -166,7 +166,7 @@ Total GPU runtime across all 4 training runs: `4h 24m 47s` (`15,887.31 s`), plus
 
 ### 5.3 `ResNet18` + `SupCon` (`reid_resnet18_supcon_baseline`)
 
-| Fold | Best Epoch | Rank-1 | Rank-5 | mAP | Proto R1 | Intra | Inter | Sep | Pair AUC | `turtle_A` R1 |
+| Fold | Best Epoch | Rank-1 | Rank-5 | mAP | Proto R1 | Intra | Inter | Sep | Pair AUC | `tortoise_A` R1 |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `0` | `55` | `95.6%` | `97.7%` | `93.4%` | `96.5%` | `0.272` | `0.965` | `0.694` | `0.969` | `95.8%` |
 | `1` | `70` | `91.6%` | `96.7%` | `83.7%` | `91.2%` | `0.255` | `0.692` | `0.437` | `0.879` | `76.0%` |
@@ -175,9 +175,9 @@ Total GPU runtime across all 4 training runs: `4h 24m 47s` (`15,887.31 s`), plus
 | `4` | `80` | `86.0%` | `94.1%` | `80.5%` | `86.6%` | `0.263` | `0.639` | `0.376` | `0.897` | `64.7%` |
 | **Mean ± Std** | — | **`89.1% ± 4.5%`** | **`95.0% ± 2.4%`** | **`84.3% ± 4.6%`** | **`90.0% ± 3.6%`** | **`0.271 ± 0.041`** | **`0.796 ± 0.201`** | **`0.526 ± 0.166`** | **`0.913 ± 0.035`** | **`84.2% ± 12.9%`** |
 
-### 5.4 Held-Out `turtle_A` Cross-Domain Summary (5-Fold `best.pt`)
+### 5.4 Held-Out `tortoise_A` Cross-Domain Summary (5-Fold `best.pt`)
 
-| Variant | `turtle_A` Rank-1 | `turtle_A` mAP | `turtle_A` Proto R1 | Mean Intra | Mean Inter |
+| Variant | `tortoise_A` Rank-1 | `tortoise_A` mAP | `tortoise_A` Proto R1 | Mean Intra | Mean Inter |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | MobileNetV2 + Triplet (baseline) | `94.5% ± 3.2%` | `73.4% ± 13.2%` | `94.5% ± 3.1%` | `0.569` | `0.990` |
 | ResNet18 + Triplet | `81.0% ± 10.4%` | `56.6% ± 19.3%` | `78.7% ± 12.8%` | `0.540` | `0.900` |
@@ -219,8 +219,8 @@ Total GPU runtime across all 4 training runs: `4h 24m 47s` (`15,887.31 s`), plus
 ## 7. Takeaways & Next Steps
 
 * **Best unseen SOPTOM Re-ID:** `ResNet18` + `SupCon` (`89.1% ± 4.5%` R1, `84.3% ± 4.6%` mAP, `90.0% ± 3.6%` Proto R1, `Sep 0.526 ± 0.166`, `AUC 0.913 ± 0.035`), closely followed by `ResNet18` + `Triplet` (`88.8% ± 6.3%` R1, `83.5% ± 5.8%` mAP, `AUC 0.918 ± 0.028`).
-* **Deployment & cross-domain trade-off:** `MobileNetV2` checkpoints are `~4.6×` smaller (`9.4 MiB` vs. `43 MiB` for `ResNet18`, relevant for Verdin NPU memory/latency budgets) and scored higher on `turtle_A` (`94.5–96.7%` R1 vs. `81.0–84.2%`). However, high `turtle_A` zero-shot accuracy (`95.8–96.2%`) was previously driven by the grass-vs-black background gap, so the drop on `ResNet18` must be diagnosed before picking the winner.
-* **Immediate next step — Grad-CAM inspection:** Visualize attention maps for both `MobileNetV2` and `ResNet18` (`SupCon` and `Triplet`) on unseen SOPTOM identities, `turtle_A`, and the 3 heavy-occlusion stress-test IDs to confirm reliance on carapace scute pigmentation rather than neutral-fill box counts or outdoor background cues.
+* **Deployment & cross-domain trade-off:** `MobileNetV2` checkpoints are `~4.6×` smaller (`9.4 MiB` vs. `43 MiB` for `ResNet18`, relevant for Verdin NPU memory/latency budgets) and scored higher on `tortoise_A` (`94.5–96.7%` R1 vs. `81.0–84.2%`). However, high `tortoise_A` zero-shot accuracy (`95.8–96.2%`) was previously driven by the grass-vs-black background gap, so the drop on `ResNet18` must be diagnosed before picking the winner.
+* **Immediate next step — Grad-CAM inspection:** Visualize attention maps for both `MobileNetV2` and `ResNet18` (`SupCon` and `Triplet`) on unseen SOPTOM identities, `tortoise_A`, and the 3 heavy-occlusion stress-test IDs to confirm reliance on carapace scute pigmentation rather than neutral-fill box counts or outdoor background cues.
 * **Subsequent steps:** Optional `DINOv2-Small` zero-shot upper-bound reference, optional unmasked (`02_dedup`) shortcut ablation, final model selection, static ONNX export (`python/reid/export.py`), gallery build (`artifacts/gallery/`), and Stage-1 `YOLOv8n` + Stage-2 temporal track-level video smoke test.
 
 ---
@@ -343,7 +343,7 @@ sys 250.37
 
 </details>
 
-<details><summary>Standard evaluation log (<code>python.reid.eval</code>, unseen SOPTOM + <code>turtle_A</code>)</summary>
+<details><summary>Standard evaluation log (<code>python.reid.eval</code>, unseen SOPTOM + <code>tortoise_A</code>)</summary>
 
 ```text
 
@@ -351,35 +351,35 @@ sys 250.37
   Avg   | Rank-1:  81.8% | Rank-5:  97.6% | mAP:  78.4% | Proto R1:  91.8% | Intra: 0.507 | Inter: 0.933 | Sep: 0.425 | AUC: 0.917
   1->2  | Rank-1:  88.9% | Rank-5:  98.0% | mAP:  77.7% | Proto R1:  91.9% | G=107 Q=99
   2->1  | Rank-1:  74.8% | Rank-5:  97.2% | mAP:  79.2% | Proto R1:  91.6% | G=99 Q=107
-  turtle_A | Rank-1:  96.2% | mAP:  67.7% | Proto R1:  95.8% | Intra: 0.644 | Inter: 0.991
+  tortoise_A | Rank-1:  96.2% | mAP:  67.7% | Proto R1:  95.8% | Intra: 0.644 | Inter: 0.991
   Saved report to: artifacts/runs/reid_mobilenetv2_triplet_baseline/eval_with_turtle_a/fold_0_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_1_best (5 identities) ===
   Avg   | Rank-1:  84.2% | Rank-5:  96.1% | mAP:  72.3% | Proto R1:  88.0% | Intra: 0.438 | Inter: 0.784 | Sep: 0.346 | AUC: 0.875
   1->2  | Rank-1:  84.2% | Rank-5:  96.8% | mAP:  71.1% | Proto R1:  87.4% | G=132 Q=95
   2->1  | Rank-1:  84.1% | Rank-5:  95.5% | mAP:  73.6% | Proto R1:  88.6% | G=95 Q=132
-  turtle_A | Rank-1:  92.0% | mAP:  61.4% | Proto R1:  92.3% | Intra: 0.592 | Inter: 0.909
+  tortoise_A | Rank-1:  92.0% | mAP:  61.4% | Proto R1:  92.3% | Intra: 0.592 | Inter: 0.909
   Saved report to: artifacts/runs/reid_mobilenetv2_triplet_baseline/eval_with_turtle_a/fold_1_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_2_best (5 identities) ===
   Avg   | Rank-1:  72.2% | Rank-5:  89.2% | mAP:  67.5% | Proto R1:  71.1% | Intra: 0.534 | Inter: 0.946 | Sep: 0.413 | AUC: 0.893
   1->2  | Rank-1:  68.2% | Rank-5:  87.6% | mAP:  68.5% | Proto R1:  70.5% | G=109 Q=129
   2->1  | Rank-1:  76.1% | Rank-5:  90.8% | mAP:  66.5% | Proto R1:  71.6% | G=129 Q=109
-  turtle_A | Rank-1:  92.0% | mAP:  69.6% | Proto R1:  92.0% | Intra: 0.536 | Inter: 0.982
+  tortoise_A | Rank-1:  92.0% | mAP:  69.6% | Proto R1:  92.0% | Intra: 0.536 | Inter: 0.982
   Saved report to: artifacts/runs/reid_mobilenetv2_triplet_baseline/eval_with_turtle_a/fold_2_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_3_best (4 identities) ===
   Avg   | Rank-1:  91.4% | Rank-5:  98.9% | mAP:  80.5% | Proto R1:  90.5% | Intra: 0.455 | Inter: 0.909 | Sep: 0.454 | AUC: 0.879
   1->2  | Rank-1:  90.5% | Rank-5: 100.0% | mAP:  77.9% | Proto R1:  91.9% | G=91 Q=74
   2->1  | Rank-1:  92.3% | Rank-5:  97.8% | mAP:  83.1% | Proto R1:  89.0% | G=74 Q=91
-  turtle_A | Rank-1: 100.0% | mAP:  99.1% | Proto R1: 100.0% | Intra: 0.544 | Inter: 1.219
+  tortoise_A | Rank-1: 100.0% | mAP:  99.1% | Proto R1: 100.0% | Intra: 0.544 | Inter: 1.219
   Saved report to: artifacts/runs/reid_mobilenetv2_triplet_baseline/eval_with_turtle_a/fold_3_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_4_best (4 identities) ===
   Avg   | Rank-1:  87.2% | Rank-5:  96.4% | mAP:  78.6% | Proto R1:  88.2% | Intra: 0.423 | Inter: 0.851 | Sep: 0.428 | AUC: 0.912
   1->2  | Rank-1:  87.4% | Rank-5:  96.8% | mAP:  80.2% | Proto R1:  89.5% | G=100 Q=95
   2->1  | Rank-1:  87.0% | Rank-5:  96.0% | mAP:  77.1% | Proto R1:  87.0% | G=95 Q=100
-  turtle_A | Rank-1:  92.3% | mAP:  69.1% | Proto R1:  92.3% | Intra: 0.529 | Inter: 0.848
+  tortoise_A | Rank-1:  92.3% | mAP:  69.1% | Proto R1:  92.3% | Intra: 0.529 | Inter: 0.848
   Saved report to: artifacts/runs/reid_mobilenetv2_triplet_baseline/eval_with_turtle_a/fold_4_best_eval.json
 ```
 
@@ -521,7 +521,7 @@ sys 255.39
 
 </details>
 
-<details><summary>Standard evaluation log (<code>python.reid.eval</code>, unseen SOPTOM + <code>turtle_A</code>)</summary>
+<details><summary>Standard evaluation log (<code>python.reid.eval</code>, unseen SOPTOM + <code>tortoise_A</code>)</summary>
 
 ```text
 
@@ -529,35 +529,35 @@ sys 255.39
   Avg   | Rank-1:  95.1% | Rank-5:  98.5% | mAP:  85.8% | Proto R1:  93.6% | Intra: 0.389 | Inter: 0.965 | Sep: 0.576 | AUC: 0.945
   1->2  | Rank-1:  93.9% | Rank-5:  97.0% | mAP:  85.2% | Proto R1:  90.9% | G=107 Q=99
   2->1  | Rank-1:  96.3% | Rank-5: 100.0% | mAP:  86.3% | Proto R1:  96.3% | G=99 Q=107
-  turtle_A | Rank-1:  84.0% | mAP:  50.8% | Proto R1:  64.1% | Intra: 0.474 | Inter: 0.854
+  tortoise_A | Rank-1:  84.0% | mAP:  50.8% | Proto R1:  64.1% | Intra: 0.474 | Inter: 0.854
   Saved report to: artifacts/runs/reid_resnet18_triplet_baseline/eval_with_turtle_a/fold_0_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_1_best (5 identities) ===
   Avg   | Rank-1:  85.7% | Rank-5:  97.6% | mAP:  74.8% | Proto R1:  87.5% | Intra: 0.333 | Inter: 0.758 | Sep: 0.424 | AUC: 0.890
   1->2  | Rank-1:  84.2% | Rank-5:  98.9% | mAP:  72.5% | Proto R1:  89.5% | G=132 Q=95
   2->1  | Rank-1:  87.1% | Rank-5:  96.2% | mAP:  77.2% | Proto R1:  85.6% | G=95 Q=132
-  turtle_A | Rank-1:  76.6% | mAP:  42.8% | Proto R1:  67.9% | Intra: 0.601 | Inter: 0.763
+  tortoise_A | Rank-1:  76.6% | mAP:  42.8% | Proto R1:  67.9% | Intra: 0.601 | Inter: 0.763
   Saved report to: artifacts/runs/reid_resnet18_triplet_baseline/eval_with_turtle_a/fold_1_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_2_best (5 identities) ===
   Avg   | Rank-1:  81.7% | Rank-5:  89.7% | mAP:  72.1% | Proto R1:  80.3% | Intra: 0.437 | Inter: 0.941 | Sep: 0.504 | AUC: 0.912
   1->2  | Rank-1:  84.5% | Rank-5:  92.2% | mAP:  74.8% | Proto R1:  79.8% | G=109 Q=129
   2->1  | Rank-1:  78.9% | Rank-5:  87.2% | mAP:  69.4% | Proto R1:  80.7% | G=129 Q=109
-  turtle_A | Rank-1:  72.4% | mAP:  40.6% | Proto R1:  76.9% | Intra: 0.586 | Inter: 0.858
+  tortoise_A | Rank-1:  72.4% | mAP:  40.6% | Proto R1:  76.9% | Intra: 0.586 | Inter: 0.858
   Saved report to: artifacts/runs/reid_resnet18_triplet_baseline/eval_with_turtle_a/fold_2_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_3_best (4 identities) ===
   Avg   | Rank-1:  95.2% | Rank-5:  97.4% | mAP:  87.3% | Proto R1:  93.9% | Intra: 0.271 | Inter: 0.782 | Sep: 0.511 | AUC: 0.909
   1->2  | Rank-1:  95.9% | Rank-5:  95.9% | mAP:  86.4% | Proto R1:  93.2% | G=91 Q=74
   2->1  | Rank-1:  94.5% | Rank-5:  98.9% | mAP:  88.2% | Proto R1:  94.5% | G=74 Q=91
-  turtle_A | Rank-1: 100.0% | mAP:  93.7% | Proto R1: 100.0% | Intra: 0.565 | Inter: 1.198
+  tortoise_A | Rank-1: 100.0% | mAP:  93.7% | Proto R1: 100.0% | Intra: 0.565 | Inter: 1.198
   Saved report to: artifacts/runs/reid_resnet18_triplet_baseline/eval_with_turtle_a/fold_3_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_4_best (4 identities) ===
   Avg   | Rank-1:  77.1% | Rank-5:  90.8% | mAP:  72.4% | Proto R1:  80.1% | Intra: 0.376 | Inter: 0.856 | Sep: 0.480 | AUC: 0.896
   1->2  | Rank-1:  83.2% | Rank-5:  93.7% | mAP:  75.3% | Proto R1:  83.2% | G=100 Q=95
   2->1  | Rank-1:  71.0% | Rank-5:  88.0% | mAP:  69.6% | Proto R1:  77.0% | G=95 Q=100
-  turtle_A | Rank-1:  72.1% | mAP:  55.3% | Proto R1:  84.3% | Intra: 0.473 | Inter: 0.826
+  tortoise_A | Rank-1:  72.1% | mAP:  55.3% | Proto R1:  84.3% | Intra: 0.473 | Inter: 0.826
   Saved report to: artifacts/runs/reid_resnet18_triplet_baseline/eval_with_turtle_a/fold_4_best_eval.json
 ```
 
@@ -699,7 +699,7 @@ sys 259.44
 
 </details>
 
-<details><summary>Standard evaluation log (<code>python.reid.eval</code>, unseen SOPTOM + <code>turtle_A</code>)</summary>
+<details><summary>Standard evaluation log (<code>python.reid.eval</code>, unseen SOPTOM + <code>tortoise_A</code>)</summary>
 
 ```text
 
@@ -707,35 +707,35 @@ sys 259.44
   Avg   | Rank-1:  82.7% | Rank-5:  96.0% | mAP:  77.7% | Proto R1:  90.8% | Intra: 0.512 | Inter: 0.857 | Sep: 0.345 | AUC: 0.904
   1->2  | Rank-1:  86.9% | Rank-5:  92.9% | mAP:  76.7% | Proto R1:  90.9% | G=107 Q=99
   2->1  | Rank-1:  78.5% | Rank-5:  99.1% | mAP:  78.8% | Proto R1:  90.7% | G=99 Q=107
-  turtle_A | Rank-1: 100.0% | mAP:  92.0% | Proto R1: 100.0% | Intra: 0.499 | Inter: 0.989
+  tortoise_A | Rank-1: 100.0% | mAP:  92.0% | Proto R1: 100.0% | Intra: 0.499 | Inter: 0.989
   Saved report to: artifacts/runs/reid_mobilenetv2_supcon_baseline/eval_with_turtle_a/fold_0_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_1_best (5 identities) ===
   Avg   | Rank-1:  87.4% | Rank-5:  98.3% | mAP:  74.2% | Proto R1:  93.6% | Intra: 0.527 | Inter: 0.807 | Sep: 0.280 | AUC: 0.891
   1->2  | Rank-1:  88.4% | Rank-5:  98.9% | mAP:  74.4% | Proto R1:  89.5% | G=132 Q=95
   2->1  | Rank-1:  86.4% | Rank-5:  97.7% | mAP:  74.0% | Proto R1:  97.7% | G=95 Q=132
-  turtle_A | Rank-1:  91.7% | mAP:  72.9% | Proto R1:  96.2% | Intra: 0.552 | Inter: 0.868
+  tortoise_A | Rank-1:  91.7% | mAP:  72.9% | Proto R1:  96.2% | Intra: 0.552 | Inter: 0.868
   Saved report to: artifacts/runs/reid_mobilenetv2_supcon_baseline/eval_with_turtle_a/fold_1_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_2_best (5 identities) ===
   Avg   | Rank-1:  74.4% | Rank-5:  91.9% | mAP:  67.3% | Proto R1:  71.6% | Intra: 0.568 | Inter: 0.942 | Sep: 0.375 | AUC: 0.895
   1->2  | Rank-1:  73.6% | Rank-5:  88.4% | mAP:  68.0% | Proto R1:  74.4% | G=109 Q=129
   2->1  | Rank-1:  75.2% | Rank-5:  95.4% | mAP:  66.5% | Proto R1:  68.8% | G=129 Q=109
-  turtle_A | Rank-1:  95.8% | mAP:  74.0% | Proto R1: 100.0% | Intra: 0.540 | Inter: 0.984
+  tortoise_A | Rank-1:  95.8% | mAP:  74.0% | Proto R1: 100.0% | Intra: 0.540 | Inter: 0.984
   Saved report to: artifacts/runs/reid_mobilenetv2_supcon_baseline/eval_with_turtle_a/fold_2_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_3_best (4 identities) ===
   Avg   | Rank-1:  93.9% | Rank-5:  98.9% | mAP:  82.3% | Proto R1:  95.9% | Intra: 0.451 | Inter: 0.841 | Sep: 0.390 | AUC: 0.885
   1->2  | Rank-1:  93.2% | Rank-5: 100.0% | mAP:  80.9% | Proto R1:  97.3% | G=91 Q=74
   2->1  | Rank-1:  94.5% | Rank-5:  97.8% | mAP:  83.7% | Proto R1:  94.5% | G=74 Q=91
-  turtle_A | Rank-1: 100.0% | mAP:  99.8% | Proto R1: 100.0% | Intra: 0.514 | Inter: 1.182
+  tortoise_A | Rank-1: 100.0% | mAP:  99.8% | Proto R1: 100.0% | Intra: 0.514 | Inter: 1.182
   Saved report to: artifacts/runs/reid_mobilenetv2_supcon_baseline/eval_with_turtle_a/fold_3_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_4_best (4 identities) ===
   Avg   | Rank-1:  82.6% | Rank-5:  94.4% | mAP:  76.6% | Proto R1:  87.2% | Intra: 0.505 | Inter: 0.835 | Sep: 0.330 | AUC: 0.896
   1->2  | Rank-1:  85.3% | Rank-5:  94.7% | mAP:  79.8% | Proto R1:  89.5% | G=100 Q=95
   2->1  | Rank-1:  80.0% | Rank-5:  94.0% | mAP:  73.5% | Proto R1:  85.0% | G=95 Q=100
-  turtle_A | Rank-1:  96.2% | mAP:  85.3% | Proto R1: 100.0% | Intra: 0.507 | Inter: 0.890
+  tortoise_A | Rank-1:  96.2% | mAP:  85.3% | Proto R1: 100.0% | Intra: 0.507 | Inter: 0.890
   Saved report to: artifacts/runs/reid_mobilenetv2_supcon_baseline/eval_with_turtle_a/fold_4_best_eval.json
 ```
 
@@ -877,7 +877,7 @@ sys 263.92
 
 </details>
 
-<details><summary>Standard evaluation log (<code>python.reid.eval</code>, unseen SOPTOM + <code>turtle_A</code>)</summary>
+<details><summary>Standard evaluation log (<code>python.reid.eval</code>, unseen SOPTOM + <code>tortoise_A</code>)</summary>
 
 ```text
 
@@ -885,35 +885,35 @@ sys 263.92
   Avg   | Rank-1:  95.2% | Rank-5:  98.0% | mAP:  89.8% | Proto R1:  95.5% | Intra: 0.271 | Inter: 0.919 | Sep: 0.648 | AUC: 0.960
   1->2  | Rank-1:  96.0% | Rank-5:  96.0% | mAP:  89.0% | Proto R1:  92.9% | G=107 Q=99
   2->1  | Rank-1:  94.4% | Rank-5: 100.0% | mAP:  90.6% | Proto R1:  98.1% | G=99 Q=107
-  turtle_A | Rank-1:  95.8% | mAP:  80.3% | Proto R1:  92.0% | Intra: 0.263 | Inter: 0.800
+  tortoise_A | Rank-1:  95.8% | mAP:  80.3% | Proto R1:  92.0% | Intra: 0.263 | Inter: 0.800
   Saved report to: artifacts/runs/reid_resnet18_supcon_baseline/eval_with_turtle_a/fold_0_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_1_best (5 identities) ===
   Avg   | Rank-1:  87.9% | Rank-5:  95.6% | mAP:  78.1% | Proto R1:  88.8% | Intra: 0.255 | Inter: 0.660 | Sep: 0.406 | AUC: 0.866
   1->2  | Rank-1:  86.3% | Rank-5:  95.8% | mAP:  74.3% | Proto R1:  85.3% | G=132 Q=95
   2->1  | Rank-1:  89.4% | Rank-5:  95.5% | mAP:  81.9% | Proto R1:  92.4% | G=95 Q=132
-  turtle_A | Rank-1:  76.0% | mAP:  51.9% | Proto R1:  92.3% | Intra: 0.254 | Inter: 0.548
+  tortoise_A | Rank-1:  76.0% | mAP:  51.9% | Proto R1:  92.3% | Intra: 0.254 | Inter: 0.548
   Saved report to: artifacts/runs/reid_resnet18_supcon_baseline/eval_with_turtle_a/fold_1_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_2_best (5 identities) ===
   Avg   | Rank-1:  82.0% | Rank-5:  90.1% | mAP:  76.3% | Proto R1:  83.1% | Intra: 0.351 | Inter: 1.082 | Sep: 0.730 | AUC: 0.926
   1->2  | Rank-1:  76.7% | Rank-5:  82.9% | mAP:  76.6% | Proto R1:  79.1% | G=109 Q=129
   2->1  | Rank-1:  87.2% | Rank-5:  97.2% | mAP:  76.0% | Proto R1:  87.2% | G=129 Q=109
-  turtle_A | Rank-1:  84.3% | mAP:  55.6% | Proto R1:  68.3% | Intra: 0.486 | Inter: 1.017
+  tortoise_A | Rank-1:  84.3% | mAP:  55.6% | Proto R1:  68.3% | Intra: 0.486 | Inter: 1.017
   Saved report to: artifacts/runs/reid_resnet18_supcon_baseline/eval_with_turtle_a/fold_2_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_3_best (4 identities) ===
   Avg   | Rank-1:  91.6% | Rank-5:  96.3% | mAP:  85.1% | Proto R1:  89.9% | Intra: 0.235 | Inter: 0.871 | Sep: 0.636 | AUC: 0.912
   1->2  | Rank-1:  91.9% | Rank-5:  95.9% | mAP:  81.9% | Proto R1:  86.5% | G=91 Q=74
   2->1  | Rank-1:  91.2% | Rank-5:  96.7% | mAP:  88.3% | Proto R1:  93.4% | G=74 Q=91
-  turtle_A | Rank-1: 100.0% | mAP:  99.6% | Proto R1: 100.0% | Intra: 0.387 | Inter: 1.400
+  tortoise_A | Rank-1: 100.0% | mAP:  99.6% | Proto R1: 100.0% | Intra: 0.387 | Inter: 1.400
   Saved report to: artifacts/runs/reid_resnet18_supcon_baseline/eval_with_turtle_a/fold_3_best_eval.json
 
 === Bidirectional Re-ID Evaluation: fold_4_best (4 identities) ===
   Avg   | Rank-1:  79.6% | Rank-5:  90.7% | mAP:  72.2% | Proto R1:  78.7% | Intra: 0.265 | Inter: 0.630 | Sep: 0.365 | AUC: 0.873
   1->2  | Rank-1:  83.2% | Rank-5:  88.4% | mAP:  75.6% | Proto R1:  87.4% | G=100 Q=95
   2->1  | Rank-1:  76.0% | Rank-5:  93.0% | mAP:  68.7% | Proto R1:  70.0% | G=95 Q=100
-  turtle_A | Rank-1:  64.7% | mAP:  47.4% | Proto R1:  80.4% | Intra: 0.293 | Inter: 0.609
+  tortoise_A | Rank-1:  64.7% | mAP:  47.4% | Proto R1:  80.4% | Intra: 0.293 | Inter: 0.609
   Saved report to: artifacts/runs/reid_resnet18_supcon_baseline/eval_with_turtle_a/fold_4_best_eval.json
 ```
 

@@ -95,7 +95,7 @@ def load_soptom_records(final_dir: Path) -> dict[str, list[SampleRecord]]:
 
 
 def load_flat_identity_records(image_dir: Path, identity: str) -> list[SampleRecord]:
-    """Load all images from a flat directory under a single identity label (e.g., turtle_A)."""
+    """Load all images from a flat directory under a single identity label (e.g., tortoise_A)."""
     if not image_dir.is_dir():
         return []
     paths = sorted(

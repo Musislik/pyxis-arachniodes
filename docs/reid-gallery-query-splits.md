@@ -1,7 +1,7 @@
 # Stage-2 Re-ID: Manual Gallery / Query Session Splits
 
 **Related Docs:** [`reid-training-plan.md`](reid-training-plan.md) | [`reid-data-prep.md`](reid-data-prep.md)  
-**Source Data:** `photo/re-id_work/06_final/images/` (`18` main SOPTOM identities, `906` images + `3` heavy-occlusion stress-test identities, `71` images) + `photo/gallery/turtle_A/selected/` (`25` images)
+**Source Data:** `photo/re-id_work/06_final/images/` (`18` main SOPTOM identities, `906` images + `3` heavy-occlusion stress-test identities, `71` images) + `photo/gallery/tortoise_A/selected/` (`25` images)
 
 ---
 
@@ -62,8 +62,8 @@ For each tortoise, the **`First Query Frame`** column specifies the first frame 
 
 ---
 
-## Enclosure Gallery (`photo/gallery/turtle_A/selected/`)
+## Enclosure Gallery (`photo/gallery/tortoise_A/selected/`)
 
 | Identity | Count | First Frame | Last Frame | Midpoint (fallback) | First Query Frame | Notes |
 | :--- | :---: | :--- | :--- | :--- | :--- | :--- |
-| `turtle_A` | 25 | `DSC04232.png` | `DSC04312.png` | `DSC04291.png` | | soil/shelter vs. grass/shade |
+| `tortoise_A` | 25 | `DSC04232.png` | `DSC04312.png` | `DSC04291.png` | | soil/shelter vs. grass/shade |
