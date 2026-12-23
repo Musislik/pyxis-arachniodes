@@ -34,7 +34,7 @@ from python.eval.video_smoke_test import (
     _crop_with_pad,
     _l2_mean,
 )
-from python.reid.dataset import NEUTRAL_FILL_RGB, letterbox_rgb, rgb_to_tensor
+from python.reid.dataset import NEUTRAL_FILL_RGB, downscale_upscale_rgb, letterbox_rgb, rgb_to_tensor
 from python.reid.eval import _resolve_device, extract_embeddings
 from python.reid.model import TortoiseReIDNet
 from python.reid.splits import REPO_ROOT, load_flat_identity_records, load_soptom_records
@@ -147,6 +147,7 @@ def _embed_model_all_dets(
     device: torch.device,
     img_size: int = 224,
     batch_size: int = 64,
+    downscale_px: int | None = None,
 ) -> dict[tuple[int, int], np.ndarray]:
     """Return {(frame_idx, det_idx): L2-normalized embedding} for every detection."""
     keys: list[tuple[int, int]] = []
@@ -154,7 +155,9 @@ def _embed_model_all_dets(
     for fidx, dets in enumerate(per_frame):
         for didx, (_tid, _box, _cf, crop) in enumerate(dets):
             keys.append((fidx, didx))
-            tensors.append(rgb_to_tensor(letterbox_rgb(crop, size=img_size, fill_rgb=NEUTRAL_FILL_RGB)))
+            sq = letterbox_rgb(crop, size=img_size, fill_rgb=NEUTRAL_FILL_RGB)
+            sq = downscale_upscale_rgb(sq, downscale_px)
+            tensors.append(rgb_to_tensor(sq))
 
     out: dict[tuple[int, int], np.ndarray] = {}
     for i in range(0, len(tensors), batch_size):
@@ -323,8 +326,15 @@ def main() -> None:
         action="store_true",
         help="Use Phase-1 SAM2 body_masks with pure black background and black letterbox (bypasses cached .npz).",
     )
+    parser.add_argument(
+        "--downscale-px",
+        type=int,
+        default=150,
+        help="Downscale-upscale target square size matching largest video tortoise (0 disables).",
+    )
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
+    downscale_px = args.downscale_px if args.downscale_px > 0 else None
 
     device = _resolve_device(args.device)
     detector = YOLO(str(args.detector))
@@ -380,28 +390,46 @@ def main() -> None:
 
         if args.gallery_mode == "ab":
             if args.use_body_masks:
-                ea = _embed_rgb_list(model, [x[1] for x in ta_masked], device, img_size=img_size, fill_rgb=BLACK_FILL_RGB)
-                eb = _embed_rgb_list(model, [x[1] for x in tb_masked], device, img_size=img_size, fill_rgb=BLACK_FILL_RGB)
+                ea = _embed_rgb_list(
+                    model, [x[1] for x in ta_masked], device, img_size=img_size,
+                    fill_rgb=BLACK_FILL_RGB, downscale_px=downscale_px,
+                )
+                eb = _embed_rgb_list(
+                    model, [x[1] for x in tb_masked], device, img_size=img_size,
+                    fill_rgb=BLACK_FILL_RGB, downscale_px=downscale_px,
+                )
                 cand_names = ["tortoise_A", "tortoise_B"]
                 cand_mat = np.stack([_l2_mean(ea), _l2_mean(eb)], axis=0)
             else:
                 npz_path = args.gallery_dir / f"tortoise_ab_{run_name}_fold{args.fold}.npz"
-                if npz_path.is_file():
+                if npz_path.is_file() and downscale_px is None:
                     data = np.load(npz_path, allow_pickle=False)
                     cand_names = [str(x) for x in data["identities"].tolist()]
                     cand_mat = data["centroids"].astype(np.float32)
                 else:
-                    ea, _ = extract_embeddings(model, tortoise_a_recs, {"tortoise_A": 0}, device, img_size=img_size, batch_size=32)
-                    eb, _ = extract_embeddings(model, tortoise_b_recs, {"tortoise_B": 1}, device, img_size=img_size, batch_size=32)
+                    ea, _ = extract_embeddings(
+                        model, tortoise_a_recs, {"tortoise_A": 0}, device,
+                        img_size=img_size, batch_size=32, downscale_px=downscale_px,
+                    )
+                    eb, _ = extract_embeddings(
+                        model, tortoise_b_recs, {"tortoise_B": 1}, device,
+                        img_size=img_size, batch_size=32, downscale_px=downscale_px,
+                    )
                     cand_names = ["tortoise_A", "tortoise_B"]
                     cand_mat = np.stack([_l2_mean(ea), _l2_mean(eb)], axis=0)
         else:
             cand_names = ["tortoise_A"]
-            ta_e, _ = extract_embeddings(model, tortoise_a_recs, {"tortoise_A": 0}, device, img_size=img_size, batch_size=32)
+            ta_e, _ = extract_embeddings(
+                model, tortoise_a_recs, {"tortoise_A": 0}, device,
+                img_size=img_size, batch_size=32, downscale_px=downscale_px,
+            )
             cand_vecs = [_l2_mean(ta_e)]
             for tid in sorted(ckpt.get("test_ids", [])):
                 if tid in soptom_recs:
-                    em, _ = extract_embeddings(model, soptom_recs[tid], {tid: 0}, device, img_size=img_size, batch_size=32)
+                    em, _ = extract_embeddings(
+                        model, soptom_recs[tid], {tid: 0}, device,
+                        img_size=img_size, batch_size=32, downscale_px=downscale_px,
+                    )
                     cand_names.append(tid)
                     cand_vecs.append(_l2_mean(em))
             cand_mat = np.stack(cand_vecs, axis=0)
@@ -411,7 +439,7 @@ def main() -> None:
             vstem = vp.stem.replace("_opraveno", "")
             out_path = args.out_dir / f"{vstem}_{short}_fold{args.fold}.mp4"
             print(f"[Render] {out_path.name} ...")
-            embs = _embed_model_all_dets(model, per_frame, device, img_size=img_size)
+            embs = _embed_model_all_dets(model, per_frame, device, img_size=img_size, downscale_px=downscale_px)
             render_model_video(
                 video_path=vp,
                 out_path=out_path,

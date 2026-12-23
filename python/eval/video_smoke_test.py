@@ -31,7 +31,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from ultralytics import YOLO
 
-from python.reid.dataset import NEUTRAL_FILL_RGB, letterbox_rgb, rgb_to_tensor
+from python.reid.dataset import NEUTRAL_FILL_RGB, downscale_upscale_rgb, letterbox_rgb, rgb_to_tensor
 from python.reid.eval import _resolve_device, extract_embeddings
 from python.reid.model import TortoiseReIDNet
 from python.reid.splits import REPO_ROOT, load_flat_identity_records, load_soptom_records
@@ -324,9 +324,13 @@ def _embed_crops(
     device: torch.device,
     img_size: int = 224,
     batch_size: int = 64,
+    downscale_px: int | None = None,
 ) -> np.ndarray:
     model.eval()
-    tensors = [rgb_to_tensor(letterbox_rgb(c, size=img_size, fill_rgb=NEUTRAL_FILL_RGB)) for c in crops_rgb]
+    tensors = [
+        rgb_to_tensor(downscale_upscale_rgb(letterbox_rgb(c, size=img_size, fill_rgb=NEUTRAL_FILL_RGB), downscale_px))
+        for c in crops_rgb
+    ]
     out: list[np.ndarray] = []
     for i in range(0, len(tensors), batch_size):
         batch = torch.stack(tensors[i : i + batch_size], dim=0).to(device)
@@ -386,6 +390,7 @@ def evaluate_reid_on_tracks(
     tortoise_a_records: list,
     soptom_records: dict[str, list],
     device: torch.device,
+    downscale_px: int | None = None,
 ) -> dict:
     ckpt = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
     img_size = int(ckpt.get("img_size", 224))
@@ -403,7 +408,13 @@ def evaluate_reid_on_tracks(
 
     # Extract tortoise_A gallery centroid
     ta_emb, _ = extract_embeddings(
-        model, tortoise_a_records, {"tortoise_A": 0}, device, img_size=img_size, batch_size=32
+        model,
+        tortoise_a_records,
+        {"tortoise_A": 0},
+        device,
+        img_size=img_size,
+        batch_size=32,
+        downscale_px=downscale_px,
     )
     ta_centroid = _l2_mean(ta_emb)
 
@@ -414,7 +425,13 @@ def evaluate_reid_on_tracks(
         if tid not in soptom_records:
             continue
         em, _ = extract_embeddings(
-            model, soptom_records[tid], {tid: 0}, device, img_size=img_size, batch_size=32
+            model,
+            soptom_records[tid],
+            {tid: 0},
+            device,
+            img_size=img_size,
+            batch_size=32,
+            downscale_px=downscale_px,
         )
         distractor_centroids[tid] = _l2_mean(em)
 
@@ -423,7 +440,7 @@ def evaluate_reid_on_tracks(
     track_centroids: dict[str, np.ndarray] = {}
     track_stats: dict[str, dict] = {}
     for tr in tracks:
-        em = _embed_crops(model, [o.crop_rgb for o in tr.obs], device, img_size=img_size)
+        em = _embed_crops(model, [o.crop_rgb for o in tr.obs], device, img_size=img_size, downscale_px=downscale_px)
         cent = _l2_mean(em)
         track_embs[tr.label] = em
         track_centroids[tr.label] = cent
@@ -560,9 +577,16 @@ def main() -> None:
     parser.add_argument("--conf", type=float, default=0.25)
     parser.add_argument("--min-hits", type=int, default=20)
     parser.add_argument("--pad-frac", type=float, default=0.05)
+    parser.add_argument(
+        "--downscale-px",
+        type=int,
+        default=150,
+        help="Downscale-upscale target square size matching largest video tortoise (0 disables).",
+    )
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "artifacts/runs/reid_video_smoke_test")
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
+    downscale_px = args.downscale_px if args.downscale_px > 0 else None
 
     device = _resolve_device(args.device)
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -604,6 +628,7 @@ def main() -> None:
             tortoise_a_records=tortoise_a_records,
             soptom_records=soptom_records,
             device=device,
+            downscale_px=downscale_px,
         )
         results.append(res)
 

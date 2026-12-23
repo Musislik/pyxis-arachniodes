@@ -54,6 +54,17 @@ def letterbox_mask(mask: np.ndarray, size: int, fill_val: int = 0) -> np.ndarray
     return cv2.resize(canvas, (size, size), interpolation=cv2.INTER_NEAREST)
 
 
+def downscale_upscale_rgb(img_rgb: np.ndarray, low_px: int | None) -> np.ndarray:
+    """Downscale RGB image to (low_px, low_px) with INTER_AREA and upscale back with INTER_LINEAR."""
+    if low_px is None or low_px <= 0:
+        return img_rgb
+    h, w = img_rgb.shape[:2]
+    if low_px >= h and low_px >= w:
+        return img_rgb
+    small = cv2.resize(img_rgb, (low_px, low_px), interpolation=cv2.INTER_AREA)
+    return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
+
+
 def rgb_to_tensor(img_rgb: np.ndarray) -> torch.Tensor:
     """Convert uint8 (H, W, 3) RGB image to ImageNet-normalized float32 (3, H, W) tensor."""
     arr = img_rgb.astype(np.float32) / 255.0
@@ -396,8 +407,7 @@ def _apply_photometry_and_degradation(
         min_px = int(aug_cfg.get("downscale_min_px", 48))
         max_px = int(aug_cfg.get("downscale_max_px", 128))
         low = int(rng.integers(min_px, max(min_px + 1, max_px + 1)))
-        small = cv2.resize(out, (low, low), interpolation=cv2.INTER_AREA)
-        out = cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
+        out = downscale_upscale_rgb(out, low)
 
     # Gaussian blur.
     if float(rng.random()) < float(aug_cfg.get("blur_prob", 0.30)):
@@ -569,6 +579,7 @@ class TortoiseEvalDataset(Dataset[tuple[torch.Tensor, int]]):
         img_size: int = 224,
         letterbox_fill_rgb: tuple[int, int, int] = NEUTRAL_FILL_RGB,
         studio_fill_rgb: tuple[int, int, int] = (0, 0, 0),
+        downscale_px: int | None = None,
     ) -> None:
         self.records = list(records)
         if label_to_idx is None:
@@ -579,6 +590,7 @@ class TortoiseEvalDataset(Dataset[tuple[torch.Tensor, int]]):
         self.img_size = int(img_size)
         self.fill_rgb = tuple(int(v) for v in letterbox_fill_rgb)
         self.studio_fill_rgb = tuple(int(v) for v in studio_fill_rgb)
+        self.downscale_px = int(downscale_px) if downscale_px is not None and downscale_px > 0 else None
 
     def __len__(self) -> int:
         return len(self.records)
@@ -595,6 +607,7 @@ class TortoiseEvalDataset(Dataset[tuple[torch.Tensor, int]]):
             else self.fill_rgb
         )
         rgb = letterbox_rgb(rgb, size=self.img_size, fill_rgb=pad_fill)
+        rgb = downscale_upscale_rgb(rgb, self.downscale_px)
         return rgb_to_tensor(rgb), self.label_to_idx[rec.identity]
 
 

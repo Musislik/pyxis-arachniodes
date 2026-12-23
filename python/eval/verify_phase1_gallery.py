@@ -31,7 +31,7 @@ from python.eval.video_smoke_test import (
     _l2_mean,
     detect_and_track_video,
 )
-from python.reid.dataset import NEUTRAL_FILL_RGB, letterbox_rgb, rgb_to_tensor
+from python.reid.dataset import NEUTRAL_FILL_RGB, downscale_upscale_rgb, letterbox_rgb, rgb_to_tensor
 from python.reid.eval import _resolve_device, extract_embeddings
 from python.reid.model import TortoiseReIDNet
 from python.reid.splits import REPO_ROOT, IMAGE_EXTS, load_soptom_records, natural_sort_key
@@ -173,9 +173,13 @@ def _embed_rgb_list(
     img_size: int = 224,
     fill_rgb: tuple[int, int, int] = BLACK_FILL_RGB,
     batch_size: int = 32,
+    downscale_px: int | None = None,
 ) -> np.ndarray:
     model.eval()
-    tensors = [rgb_to_tensor(letterbox_rgb(im, size=img_size, fill_rgb=fill_rgb)) for im in imgs]
+    tensors = [
+        rgb_to_tensor(downscale_upscale_rgb(letterbox_rgb(im, size=img_size, fill_rgb=fill_rgb), downscale_px))
+        for im in imgs
+    ]
     chunks: list[np.ndarray] = []
     for i in range(0, len(tensors), batch_size):
         batch = torch.stack(tensors[i : i + batch_size], dim=0).to(device)
@@ -288,9 +292,16 @@ def main() -> None:
         ],
     )
     parser.add_argument("--fold", type=int, default=0)
+    parser.add_argument(
+        "--downscale-px",
+        type=int,
+        default=150,
+        help="Downscale-upscale target square size matching largest video tortoise (0 disables).",
+    )
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "artifacts/runs/phase1_gallery_verify")
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
+    downscale_px = args.downscale_px if args.downscale_px > 0 else None
 
     device = _resolve_device(args.device)
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -335,7 +346,7 @@ def main() -> None:
     zones = _split_clean_zones(all_tracks)
 
     # 3. Evaluate each fold_0 model
-    report: dict = {"fold": args.fold, "models": {}}
+    report: dict = {"fold": args.fold, "downscale_px": downscale_px, "models": {}}
 
     for run_name in RUNS:
         ckpt_path = REPO_ROOT / "artifacts/runs" / run_name / f"fold_{args.fold}" / "best.pt"
@@ -364,24 +375,28 @@ def main() -> None:
                 img_size=img_size,
                 batch_size=32,
                 letterbox_fill_rgb=BLACK_FILL_RGB,
+                downscale_px=downscale_px,
             )
             soptom_cents.append(_l2_mean(em))
         soptom_mat = np.stack(soptom_cents, axis=0)
 
         # Gallery embeddings: unmasked (neutral pad) vs masked (black pad) vs masked+WB (black pad)
-        ea_unm = _embed_rgb_list(model, [x[1] for x in ta_unmasked], device, img_size, fill_rgb=NEUTRAL_FILL_RGB)
-        eb_unm = _embed_rgb_list(model, [x[1] for x in tb_unmasked], device, img_size, fill_rgb=NEUTRAL_FILL_RGB)
-        ea_msk = _embed_rgb_list(model, [x[1] for x in ta_masked], device, img_size, fill_rgb=BLACK_FILL_RGB)
-        eb_msk = _embed_rgb_list(model, [x[1] for x in tb_masked], device, img_size, fill_rgb=BLACK_FILL_RGB)
-        ea_wb = _embed_rgb_list(model, [x[1] for x in ta_masked_wb], device, img_size, fill_rgb=BLACK_FILL_RGB)
-        eb_wb = _embed_rgb_list(model, [x[1] for x in tb_masked_wb], device, img_size, fill_rgb=BLACK_FILL_RGB)
+        ea_unm = _embed_rgb_list(model, [x[1] for x in ta_unmasked], device, img_size, fill_rgb=NEUTRAL_FILL_RGB, downscale_px=downscale_px)
+        eb_unm = _embed_rgb_list(model, [x[1] for x in tb_unmasked], device, img_size, fill_rgb=NEUTRAL_FILL_RGB, downscale_px=downscale_px)
+        ea_msk = _embed_rgb_list(model, [x[1] for x in ta_masked], device, img_size, fill_rgb=BLACK_FILL_RGB, downscale_px=downscale_px)
+        eb_msk = _embed_rgb_list(model, [x[1] for x in tb_masked], device, img_size, fill_rgb=BLACK_FILL_RGB, downscale_px=downscale_px)
+        ea_wb = _embed_rgb_list(model, [x[1] for x in ta_masked_wb], device, img_size, fill_rgb=BLACK_FILL_RGB, downscale_px=downscale_px)
+        eb_wb = _embed_rgb_list(model, [x[1] for x in tb_masked_wb], device, img_size, fill_rgb=BLACK_FILL_RGB, downscale_px=downscale_px)
 
         ca_unm, cb_unm = _l2_mean(ea_unm), _l2_mean(eb_unm)
         ca_msk, cb_msk = _l2_mean(ea_msk), _l2_mean(eb_msk)
         ca_wb, cb_wb = _l2_mean(ea_wb), _l2_mean(eb_wb)
 
         # Embed video zones once per model
-        zone_embs = {zname: _embed_crops(model, crops, device, img_size=img_size) for zname, crops in zones.items()}
+        zone_embs = {
+            zname: _embed_crops(model, crops, device, img_size=img_size, downscale_px=downscale_px)
+            for zname, crops in zones.items()
+        }
 
         res_unm = {z: _eval_raw_frames(em, ca_unm, cb_unm, soptom_names, soptom_mat) for z, em in zone_embs.items()}
         res_msk = {z: _eval_raw_frames(em, ca_msk, cb_msk, soptom_names, soptom_mat) for z, em in zone_embs.items()}

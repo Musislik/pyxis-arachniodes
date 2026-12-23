@@ -70,6 +70,7 @@ def extract_embeddings(
     img_size: int = 224,
     batch_size: int = 32,
     letterbox_fill_rgb: tuple[int, int, int] = NEUTRAL_FILL_RGB,
+    downscale_px: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Extract L2-normalized embeddings (N, D) and integer labels (N,) deterministically."""
     was_training = model.training
@@ -80,6 +81,7 @@ def extract_embeddings(
         label_to_idx=label_to_idx,
         img_size=img_size,
         letterbox_fill_rgb=letterbox_fill_rgb,
+        downscale_px=downscale_px,
     )
     loader = DataLoader(ds, batch_size=batch_size, shuffle=False, num_workers=0)
 

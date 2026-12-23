@@ -57,7 +57,7 @@ from python.eval.verify_phase2_matching import (
     _score_matrix_topk,
 )
 from python.eval.video_smoke_test import ROI_H, ROI_W, ROI_X, ROI_Y, _l2_mean
-from python.reid.dataset import NEUTRAL_FILL_RGB, letterbox_mask, letterbox_rgb, rgb_to_tensor
+from python.reid.dataset import NEUTRAL_FILL_RGB, downscale_upscale_rgb, letterbox_mask, letterbox_rgb, rgb_to_tensor
 from python.reid.eval import _resolve_device
 from python.reid.model import TortoiseReIDNet
 from python.reid.splits import IMAGE_EXTS, REPO_ROOT, load_soptom_records
@@ -175,17 +175,25 @@ def _build_composited_gallery_views(
     """For EVERY identity (A, B, SOPTOM) and EVERY photo, generate M deterministic BG-composited 224x224 views."""
     rng = np.random.default_rng(seed)
     n_pool = len(bg_pool)
+    bg_sq_pool = [cv2.resize(bg, (img_size, img_size), interpolation=cv2.INTER_AREA) for bg in bg_pool]
     views: dict[str, list[list[np.ndarray]]] = {}
 
     for id_name, items in all_pairs.items():
         id_views: list[list[np.ndarray]] = []
         for _fname, fg_rgb, fg_mask in items:
+            fg_sq = letterbox_rgb(fg_rgb, size=img_size, fill_rgb=BLACK_FILL_RGB)
             if n_bg_per_img <= 0 or n_pool == 0:
-                id_views.append([_composite_on_bg_square(fg_rgb, fg_mask, None, size=img_size)])
+                id_views.append([fg_sq])
             else:
+                mask_sq = letterbox_mask(fg_mask, size=img_size, fill_val=0) > 127
                 k = min(n_bg_per_img, n_pool)
                 idxs = rng.choice(n_pool, size=k, replace=False)
-                id_views.append([_composite_on_bg_square(fg_rgb, fg_mask, bg_pool[int(bi)], size=img_size) for bi in idxs])
+                comp_list: list[np.ndarray] = []
+                for bi in idxs:
+                    out = bg_sq_pool[int(bi)].copy()
+                    out[mask_sq] = fg_sq[mask_sq]
+                    comp_list.append(out)
+                id_views.append(comp_list)
         views[id_name] = id_views
     return views
 
@@ -242,6 +250,7 @@ def _embed_gallery_views_marginalized(
     photo_views: list[list[np.ndarray]],
     device: torch.device,
     batch_size: int = 64,
+    downscale_px: int | None = None,
 ) -> np.ndarray:
     """Embed all M background views per photo and L2-average across M -> (N_photos, D)."""
     model.eval()
@@ -250,7 +259,7 @@ def _embed_gallery_views_marginalized(
     for views in photo_views:
         counts.append(len(views))
         for im in views:
-            flat_tensors.append(rgb_to_tensor(im))
+            flat_tensors.append(rgb_to_tensor(downscale_upscale_rgb(im, downscale_px)))
 
     chunks: list[np.ndarray] = []
     for i in range(0, len(flat_tensors), batch_size):
@@ -475,10 +484,17 @@ def main() -> None:
     # Open-set gate (raw cosine + margin, no broken tau_csls)
     parser.add_argument("--tau-cos", type=float, default=0.45)
     parser.add_argument("--tau-margin", type=float, default=0.03)
+    parser.add_argument(
+        "--downscale-px",
+        type=int,
+        default=150,
+        help="Downscale-upscale target square size matching largest video tortoise (0 disables).",
+    )
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "artifacts/runs/phase3_bg_gallery")
     parser.add_argument("--no-video", action="store_true")
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
+    downscale_px = args.downscale_px if args.downscale_px > 0 else None
 
     device = _resolve_device(args.device)
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -549,6 +565,7 @@ def main() -> None:
         "n_bg_per_img": args.n_bg_per_img,
         "tau_cos": args.tau_cos,
         "tau_margin": args.tau_margin,
+        "downscale_px": downscale_px,
         "models": {},
     }
 
@@ -570,16 +587,18 @@ def main() -> None:
         # Unified embedding extraction for ALL 20 identities (A, B, 18 SOPTOM)
         id_embs: dict[str, np.ndarray] = {}
         for nm in id_names:
-            id_embs[nm] = _embed_gallery_views_marginalized(model, gallery_views[nm], device, batch_size=64)
+            id_embs[nm] = _embed_gallery_views_marginalized(
+                model, gallery_views[nm], device, batch_size=64, downscale_px=downscale_px
+            )
 
-        bg_embs = _embed_rgb_list(model, bg_pool, device, img_size, fill_rgb=NEUTRAL_FILL_RGB)
+        bg_embs = _embed_rgb_list(model, bg_pool, device, img_size, fill_rgb=NEUTRAL_FILL_RGB, downscale_px=downscale_px)
         cohort_stats = _fit_cohort_stats(id_names, id_embs, bg_embs, k=args.topk)
 
         zone_agg: dict[str, dict] = {}
         short = SHORT_RUN_NAME.get(run_name, run_name)
 
         for vp, vstem, fps, per_frame, q_map in video_cache:
-            embs = _embed_model_all_dets(model, per_frame, device, img_size=img_size)
+            embs = _embed_model_all_dets(model, per_frame, device, img_size=img_size, downscale_px=downscale_px)
             det_results = {}
 
             for fidx, dets in enumerate(per_frame):
@@ -666,13 +685,16 @@ def main() -> None:
                                     za["csls_acc_SOP"] += 1
 
             if not args.no_video:
-                out_mp4 = vid_out_dir / f"{vstem}_{short}_bg{args.n_bg_per_img}_fold{args.fold}.mp4"
+                ds_tag = f"_ds{downscale_px}" if downscale_px is not None else ""
+                mode_tag = f"BGx{args.n_bg_per_img}" + (f" DS{downscale_px}" if downscale_px is not None else "") + " QGate+Top3+CSLS"
+                out_mp4 = vid_out_dir / f"{vstem}_{short}_bg{args.n_bg_per_img}{ds_tag}_fold{args.fold}.mp4"
                 print(f"[Render] {out_mp4.name} ...")
                 render_phase3_video(
-                    vp, out_mp4, fps, per_frame, det_results, f"{short} (fold_{args.fold})", f"BGx{args.n_bg_per_img} QGate+Top3+CSLS"
+                    vp, out_mp4, fps, per_frame, det_results, f"{short} (fold_{args.fold})", mode_tag
                 )
 
-        print(f"\n==================== {run_name} (BGx{args.n_bg_per_img}, fold_{args.fold}) ====================")
+        ds_hdr = f", DS{downscale_px}" if downscale_px is not None else ""
+        print(f"\n==================== {run_name} (BGx{args.n_bg_per_img}{ds_hdr}, fold_{args.fold}) ====================")
         print(
             f"{'Zone':18s} | {'QPass':>5s} | {'[No-CSLS OS] A/B/S':>18s} | {'[CSLS OS] A/B/S':>17s} | "
             f"{'[No-CSLS Gated] Acc A/B/S':>26s} | {'[CSLS Gated] Acc A/B/S (top)':>34s}"

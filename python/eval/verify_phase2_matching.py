@@ -270,9 +270,16 @@ def main() -> None:
     parser.add_argument("--topk", type=int, default=3)
     parser.add_argument("--tau-score", type=float, default=1.75, help="S-Norm minimum top-1 z-score.")
     parser.add_argument("--tau-margin", type=float, default=0.30, help="S-Norm minimum (top1 - top2) margin.")
+    parser.add_argument(
+        "--downscale-px",
+        type=int,
+        default=150,
+        help="Downscale-upscale target square size matching largest video tortoise (0 disables).",
+    )
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "artifacts/runs/phase2_matching_verify")
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
+    downscale_px = args.downscale_px if args.downscale_px > 0 else None
 
     device = _resolve_device(args.device)
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -309,6 +316,7 @@ def main() -> None:
         "topk": args.topk,
         "tau_score": args.tau_score,
         "tau_margin": args.tau_margin,
+        "downscale_px": downscale_px,
         "models": {},
     }
 
@@ -329,8 +337,8 @@ def main() -> None:
         # Extract per-image embeddings for every gallery identity (A, B, 18 SOPTOM)
         id_names = ["tortoise_A", "tortoise_B"] + sorted(soptom_recs.keys())
         id_embs: dict[str, np.ndarray] = {
-            "tortoise_A": _embed_rgb_list(model, [x[1] for x in ta_imgs], device, img_size, fill_rgb=BLACK_FILL_RGB),
-            "tortoise_B": _embed_rgb_list(model, [x[1] for x in tb_imgs], device, img_size, fill_rgb=BLACK_FILL_RGB),
+            "tortoise_A": _embed_rgb_list(model, [x[1] for x in ta_imgs], device, img_size, fill_rgb=BLACK_FILL_RGB, downscale_px=downscale_px),
+            "tortoise_B": _embed_rgb_list(model, [x[1] for x in tb_imgs], device, img_size, fill_rgb=BLACK_FILL_RGB, downscale_px=downscale_px),
         }
         for sid in sorted(soptom_recs.keys()):
             em, _ = extract_embeddings(
@@ -341,14 +349,18 @@ def main() -> None:
                 img_size=img_size,
                 batch_size=32,
                 letterbox_fill_rgb=BLACK_FILL_RGB,
+                downscale_px=downscale_px,
             )
             id_embs[sid] = em
 
-        bg_embs = _embed_rgb_list(model, bg_imgs, device, img_size, fill_rgb=NEUTRAL_FILL_RGB)
+        bg_embs = _embed_rgb_list(model, bg_imgs, device, img_size, fill_rgb=NEUTRAL_FILL_RGB, downscale_px=downscale_px)
         cohort_stats = _fit_cohort_stats(id_names, id_embs, bg_embs, k=args.topk)
         offline_cal = _calibrate_thresholds_offline(id_names, id_embs, bg_embs, cohort_stats, k=args.topk)
 
-        zone_embs = {z: _embed_crops(model, crops, device, img_size=img_size) for z, crops in zones.items()}
+        zone_embs = {
+            z: _embed_crops(model, crops, device, img_size=img_size, downscale_px=downscale_px)
+            for z, crops in zones.items()
+        }
 
         m0_res, m1_res, m2_res, m3_res, m4_res = {}, {}, {}, {}, {}
         for z, q_embs in zone_embs.items():
