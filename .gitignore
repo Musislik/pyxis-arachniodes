@@ -3,6 +3,8 @@ photo
 docs/source/
 docs/proposal.pdf
 docs/proposal.html
+docs/report.odt
+docs/report.pdf
 
 .venv/
 .venv-label-studio/
